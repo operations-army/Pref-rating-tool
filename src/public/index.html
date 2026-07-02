@@ -135,9 +135,20 @@
     let currentIndex = 0;
     let answers = { naturalness: null, pronunciationA: null, pronunciationB: null, oddity: "" };
 
-    const rater = new URLSearchParams(window.location.search).get("rater");
+    // Rater identity: a ?rater= link still works (per-person links), but for
+    // a shared testing link, anyone can just type their name once — it's
+    // remembered in this browser and added to the URL so it's bookmarkable.
+    let rater = new URLSearchParams(window.location.search).get("rater") || localStorage.getItem("raterName") || "";
     const base = window.location.pathname.replace(/\/(index\.html)?$/, "");
     const API = `${base}/api`;
+
+    function setRater(name) {
+      rater = name.trim();
+      localStorage.setItem("raterName", rater);
+      const url = new URL(window.location.href);
+      url.searchParams.set("rater", rater);
+      window.history.replaceState({}, "", url);
+    }
 
     async function fetchQueue() {
       const res = await fetch(`${API}/queue?rater=${encodeURIComponent(rater)}`);
@@ -164,11 +175,23 @@
 
     async function init() {
       if (!rater) {
-        document.getElementById("area").innerHTML =
-          '<div class="status-msg"><h2>No rater specified</h2><p>Add ?rater=firstname.lastname to the URL</p></div>';
+        showNamePrompt();
         return;
       }
-      document.getElementById("raterName").textContent = `Rater: ${rater}`;
+      document.getElementById("raterName").innerHTML =
+        `Rater: ${escapeHtml(rater)} &nbsp;·&nbsp; <a href="#" id="switchRaterLink" style="color:#2563eb; text-decoration:none; font-size:0.8rem;">not you?</a>`;
+      const switchLink = document.getElementById("switchRaterLink");
+      if (switchLink) {
+        switchLink.addEventListener("click", (e) => {
+          e.preventDefault();
+          rater = "";
+          localStorage.removeItem("raterName");
+          const url = new URL(window.location.href);
+          url.searchParams.delete("rater");
+          window.history.replaceState({}, "", url);
+          showNamePrompt();
+        });
+      }
 
       try {
         const data = await fetchQueue();
@@ -183,6 +206,37 @@
         document.getElementById("area").innerHTML =
           `<div class="status-msg"><h2>Error loading queue</h2><p>${err.message}</p></div>`;
       }
+    }
+
+    function showNamePrompt() {
+      document.getElementById("raterName").textContent = "";
+      document.getElementById("progressText").textContent = "";
+      document.getElementById("progressFill").style.width = "0%";
+      document.getElementById("area").innerHTML =
+        '<div class="status-msg">' +
+          '<h2>What\'s your name?</h2>' +
+          '<p style="margin-bottom:1rem;">So we know who logged what. Use firstname.lastname.</p>' +
+          '<div style="display:flex; gap:0.5rem; justify-content:center;">' +
+            '<input type="text" id="nameInput" class="rater-input" placeholder="firstname.lastname" style="padding:0.6rem 0.75rem; font-size:0.95rem; min-width:220px;">' +
+            '<button class="btn" id="nameSubmitBtn">Start</button>' +
+          '</div>' +
+        '</div>';
+
+      const input = document.getElementById("nameInput");
+      const submit = () => {
+        const val = input.value.trim();
+        if (!val) {
+          input.focus();
+          return;
+        }
+        setRater(val);
+        init();
+      };
+      document.getElementById("nameSubmitBtn").addEventListener("click", submit);
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") submit();
+      });
+      input.focus();
     }
 
     function showAllCaughtUp() {
