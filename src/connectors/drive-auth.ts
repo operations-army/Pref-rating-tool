@@ -69,9 +69,16 @@ export async function getDriveAccessToken(): Promise<string> {
 // name -> fileId map. Paginates until exhausted. Shared Drive listing
 // requires corpora=drive + driveId + includeItemsFromAllDrives + supportsAllDrives,
 // same requirement we hit building the upload side for the recording app.
+//
+// Google Drive allows multiple files to share the exact same name — if a
+// batch got re-uploaded without deleting the old one first, "download (9).wav"
+// can silently refer to two different files. When that happens we keep the
+// most recently created one (createdTime) rather than whichever the API
+// happened to return last, and log it so it's visible in Render's logs
+// instead of silently serving the wrong audio.
 export async function listSharedDriveFilesByName(sharedDriveId: string): Promise<Map<string, string>> {
   const token = await getDriveAccessToken();
-  const byName = new Map<string, string>();
+  const byName = new Map<string, { id: string; createdTime: string }>();
   let pageToken: string | undefined;
 
   do {
@@ -80,18 +87,39 @@ export async function listSharedDriveFilesByName(sharedDriveId: string): Promise
     u.searchParams.set("driveId", sharedDriveId);
     u.searchParams.set("includeItemsFromAllDrives", "true");
     u.searchParams.set("supportsAllDrives", "true");
-    u.searchParams.set("fields", "nextPageToken, files(id, name)");
+    u.searchParams.set("fields", "nextPageToken, files(id, name, createdTime)");
     u.searchParams.set("pageSize", "1000");
     if (pageToken) u.searchParams.set("pageToken", pageToken);
 
     const res = await fetch(u.toString(), { headers: { Authorization: `Bearer ${token}` } });
     if (!res.ok) throw new Error(`Drive list failed: ${res.status} ${await res.text()}`);
-    const data = (await res.json()) as { files?: { id: string; name: string }[]; nextPageToken?: string };
-    for (const f of data.files || []) byName.set(f.name, f.id);
+    const data = (await res.json()) as {
+      files?: { id: string; name: string; createdTime: string }[];
+      nextPageToken?: string;
+    };
+    for (const f of data.files || []) {
+      const existing = byName.get(f.name);
+      if (!existing) {
+        byName.set(f.name, { id: f.id, createdTime: f.createdTime });
+      } else if (f.createdTime > existing.createdTime) {
+        console.warn(
+          `[drive-auth] duplicate filename "${f.name}" in Shared Drive — using the newer upload ` +
+            `(${f.createdTime} over ${existing.createdTime}). Delete the older copy in Drive to remove this warning.`,
+        );
+        byName.set(f.name, { id: f.id, createdTime: f.createdTime });
+      } else {
+        console.warn(
+          `[drive-auth] duplicate filename "${f.name}" in Shared Drive — keeping the newer upload ` +
+            `(${existing.createdTime} over ${f.createdTime}). Delete the older copy in Drive to remove this warning.`,
+        );
+      }
+    }
     pageToken = data.nextPageToken;
   } while (pageToken);
 
-  return byName;
+  const result = new Map<string, string>();
+  for (const [name, v] of byName) result.set(name, v.id);
+  return result;
 }
 
 export async function streamDriveFile(fileId: string, range?: string) {
