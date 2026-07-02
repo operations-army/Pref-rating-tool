@@ -107,6 +107,24 @@ export function createRatingApp() {
     }
   });
 
+  // Raw progress backup for one rater, regardless of whether a datapoint has
+  // hit 3 annotators yet — so someone testing solo (or genuinely rating)
+  // never loses work just because their submissions aren't "complete" yet.
+  app.get("/api/my-annotations", async (c) => {
+    const rater = c.req.query("rater");
+    if (!rater) return c.json({ error: "rater param required" }, 400);
+    try {
+      const anns = await tasks.listAllAnnotations(rater);
+      const headers: Record<string, string> = {};
+      if (c.req.query("download")) {
+        headers["Content-Disposition"] = `attachment; filename="${rater}-annotations.json"`;
+      }
+      return c.json(anns, 200, headers);
+    } catch (err: any) {
+      return c.json({ error: err.message || "Failed to fetch annotations" }, 500);
+    }
+  });
+
   const serveIndex = () =>
     new Response(Bun.file(join(PUBLIC_DIR, "index.html")), {
       headers: { "content-type": "text/html; charset=utf-8" },

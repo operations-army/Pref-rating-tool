@@ -73,4 +73,8 @@ export interface TaskSource {
   // client hands off work, and how you'd download/upload results per-batch).
   listCompletedExports(batch?: string): Promise<DatapointExport[]>;
   getCompletedExport(datapointId: string): Promise<DatapointExport | null>;
+  // Raw annotations regardless of completion status — lets a rater back up
+  // their own progress even before a datapoint has all 3 annotators in.
+  // Pass a rater name to scope it to just their submissions.
+  listAllAnnotations(rater?: string): Promise<Annotation[]>;
 }

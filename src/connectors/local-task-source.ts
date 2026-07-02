@@ -111,6 +111,13 @@ export class LocalTaskSource implements TaskSource {
     if (all.length < 3) return null;
     return toExport(datapointId, all);
   }
+
+  async listAllAnnotations(rater?: string): Promise<Annotation[]> {
+    const all = this.loadAnnotations();
+    if (!rater) return all;
+    const raterLower = rater.toLowerCase();
+    return all.filter((a) => a.rater.toLowerCase() === raterLower);
+  }
 }
 
 function toExport(datapointId: string, anns: Annotation[]): DatapointExport {

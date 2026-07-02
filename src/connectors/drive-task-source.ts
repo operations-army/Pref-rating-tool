@@ -2,6 +2,7 @@ import { LocalTaskSource } from "./local-task-source";
 import { listSharedDriveFilesByName } from "./drive-auth";
 import { RAW_ROWS } from "./real-data";
 import type {
+  Annotation,
   AnnotationInput,
   BatchStatus,
   Datapoint,
@@ -79,5 +80,8 @@ export class DriveTaskSource implements TaskSource {
   }
   async getCompletedExport(datapointId: string): Promise<DatapointExport | null> {
     return (await this.ready).getCompletedExport(datapointId);
+  }
+  async listAllAnnotations(rater?: string): Promise<Annotation[]> {
+    return (await this.ready).listAllAnnotations(rater);
   }
 }
