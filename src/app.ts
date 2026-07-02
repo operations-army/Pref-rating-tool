@@ -9,6 +9,7 @@ import { Hono } from "hono";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeTaskSource } from "./connectors";
+import { streamDriveFile } from "./connectors/drive-auth";
 import type { AnnotationInput } from "./connectors";
 
 // fileURLToPath (not .pathname) so folders with spaces or other characters
@@ -118,11 +119,27 @@ export function createRatingApp() {
   app.get("/", () => serveIndex());
   app.get("/export", () => serveExportPage());
 
-  // Demo placeholder audio (swapped for real clip URLs once the S3 connector lands).
+  // Demo placeholder audio (only relevant in RATING_TASK_SOURCE=demo mode).
   app.get("/demo-audio/:file{[A-Za-z0-9._-]+}", async (c) => {
     const f = Bun.file(join(PUBLIC_DIR, "demo-audio", c.req.param("file")));
     if (!(await f.exists())) return c.notFound();
     return new Response(f, { headers: { "content-type": f.type } });
+  });
+
+  // Proxies real clips out of the Shared Drive (RATING_TASK_SOURCE=drive and,
+  // later, the real S3-backed mode) — the browser never talks to Drive
+  // directly, same pattern as the recording app's /api/audio.
+  app.get("/api/drive-audio", async (c) => {
+    const fileId = c.req.query("file");
+    if (!fileId) return c.json({ error: "file param required" }, 400);
+    try {
+      const res = await streamDriveFile(fileId, c.req.header("range"));
+      if (!res) return c.notFound();
+      return new Response(res.stream, { status: res.status, headers: res.headers });
+    } catch (err: any) {
+      console.error("[rating] drive audio proxy error:", err);
+      return c.json({ error: err.message || "Audio fetch failed" }, 500);
+    }
   });
 
   // Other top-level static files in public/ (e.g. favicon, css if split out later).

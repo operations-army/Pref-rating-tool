@@ -44,6 +44,27 @@ or `/api/export/:id` (one datapoint), in the client's delivery shape:
 }
 ```
 
+## Try it with real data (Google Drive)
+
+`RATING_TASK_SOURCE=drive` uses the actual 50-row test set: real text from
+the client's CSV export (baked into `src/connectors/real-data.ts`) and real
+audio clips streamed from a Shared Drive via the same service account the
+recording app uses for storage (read-only here — Viewer access is enough).
+
+```bash
+RATING_TASK_SOURCE=drive \
+GOOGLE_DRIVE_CREDENTIALS_FILE=/path/to/service-account.json \
+GOOGLE_DRIVE_SHARED_DRIVE_ID=0AOrFFg80avXjUk9PVA \
+bun run dev
+```
+
+At startup it lists every file in that Shared Drive once, matches filenames
+against `real-data.ts` (context/optionA/optionB per row), and serves audio
+through `/api/drive-audio?file=<id>` — the browser never talks to Drive
+directly. If a row's files can't be resolved (renamed/moved/deleted in
+Drive), it's skipped with a console warning rather than failing the whole
+batch.
+
 ## Architecture
 
 Same seam pattern as the voice-recording app: a pluggable `TaskSource`
@@ -59,9 +80,14 @@ interface TaskSource {
 }
 ```
 
-`DemoTaskSource` (`src/connectors/demo-task-source.ts`) is the reference
-implementation: a fixed list of sample datapoints, annotations persisted to a
-JSON file on disk, and the "3 distinct raters, no repeats" queue logic.
+The "3 distinct raters, no repeats" queue logic, annotation storage, batching,
+and export all live in `LocalTaskSource` (`src/connectors/local-task-source.ts`)
+— it just takes a list of `Datapoint`s and doesn't care where they came from.
+`DemoTaskSource` feeds it 6 placeholder rows; `DriveTaskSource`
+(`src/connectors/drive-task-source.ts`) feeds it the real 50-row set after
+resolving Drive file IDs. A future S3 connector could reuse the same engine
+too, if the real data ends up living in Postgres/Supabase like the recording
+app rather than needing its own bespoke storage.
 
 ### Next: wiring up the real S3 bucket
 
@@ -91,10 +117,16 @@ connector needs. Nothing else changes — same routes, same front end.
 
 ```
 src/
-  server.ts          standalone Bun entry (serves at /)
-  app.ts             Hono app + REST API + static serving
-  connectors/        pluggable data source (demo built in; S3 to come)
-  public/index.html  the rating UI (single page)
-  public/demo-audio/ placeholder tone clips for local testing
-data/                demo mode's on-disk annotation store (gitignored)
+  server.ts               standalone Bun entry (serves at /)
+  app.ts                  Hono app + REST API + static serving
+  connectors/
+    local-task-source.ts  shared engine: queue assignment, annotations, export
+    demo-task-source.ts   6 placeholder rows on top of local-task-source
+    drive-task-source.ts  real 50-row set on top of local-task-source
+    drive-auth.ts          service-account auth + Shared Drive read/list/stream
+    real-data.ts           generated: client CSV text + Drive filenames per row
+  public/index.html       the rating UI (single page)
+  public/export.html      per-batch completed-JSON download page
+  public/demo-audio/      placeholder tone clips (demo mode only)
+data/                     on-disk annotation store (gitignored)
 ```

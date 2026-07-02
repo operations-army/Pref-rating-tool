@@ -1,13 +1,10 @@
-import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import type { Annotation, AnnotationInput, BatchStatus, Datapoint, DatapointExport, TaskSource } from "./types";
+import { LocalTaskSource } from "./local-task-source";
+import type { Datapoint } from "./types";
 
-// Demo/local data source — a small fixed set of sample datapoints (placeholder
-// tone "audio" standing in for real clips) plus annotations persisted to a
-// JSON file on disk. This is the stand-in for the real client S3 bucket: build
-// and test the whole rating flow against this, then swap in an S3-backed
-// TaskSource later without touching the UI or API routes (same seam pattern
-// as the recording app's connectors).
+// Tiny placeholder set (tone "audio" standing in for real clips) for
+// offline UI testing with no external dependencies at all — no Drive, no
+// service account, nothing to configure. See DriveTaskSource for the real
+// 50-row test set backed by the client's actual audio in Shared Drive.
 
 const SAMPLE_DATAPOINTS: Datapoint[] = [
   {
@@ -73,119 +70,8 @@ const SAMPLE_DATAPOINTS: Datapoint[] = [
   },
 ];
 
-export class DemoTaskSource implements TaskSource {
-  private dataDir: string;
-  private annotationsFile: string;
-
+export class DemoTaskSource extends LocalTaskSource {
   constructor(dataDir = "./data") {
-    this.dataDir = dataDir;
-    this.annotationsFile = join(dataDir, "annotations.json");
-    if (!existsSync(this.dataDir)) mkdirSync(this.dataDir, { recursive: true });
-    if (!existsSync(this.annotationsFile)) writeFileSync(this.annotationsFile, "[]");
+    super(SAMPLE_DATAPOINTS, dataDir);
   }
-
-  private loadAnnotations(): Annotation[] {
-    try {
-      return JSON.parse(readFileSync(this.annotationsFile, "utf-8")) as Annotation[];
-    } catch {
-      return [];
-    }
-  }
-
-  private saveAnnotations(all: Annotation[]): void {
-    writeFileSync(this.annotationsFile, JSON.stringify(all, null, 2));
-  }
-
-  async getQueueForRater(rater: string, batchSize: number): Promise<Datapoint[]> {
-    const all = this.loadAnnotations();
-    const raterLower = rater.toLowerCase();
-
-    return SAMPLE_DATAPOINTS.filter((dp) => {
-      const existing = all.filter((a) => a.datapointId === dp.id);
-      const alreadyRatedByThisRater = existing.some((a) => a.rater.toLowerCase() === raterLower);
-      const stillOpen = existing.length < 3;
-      return stillOpen && !alreadyRatedByThisRater;
-    }).slice(0, batchSize);
-  }
-
-  async submitAnnotation(input: AnnotationInput): Promise<void> {
-    const all = this.loadAnnotations();
-    const raterLower = input.rater.toLowerCase();
-
-    // Overwrite this rater's own prior submission for this datapoint (lets
-    // someone correct a mis-click) rather than double-counting them.
-    const filtered = all.filter(
-      (a) => !(a.datapointId === input.datapointId && a.rater.toLowerCase() === raterLower),
-    );
-
-    filtered.push({
-      datapointId: input.datapointId,
-      rater: input.rater,
-      naturalness: input.naturalness,
-      pronunciationA: input.pronunciationA,
-      pronunciationB: input.pronunciationB,
-      oddity: input.oddity || "",
-      submittedAt: new Date().toISOString(),
-    });
-
-    this.saveAnnotations(filtered);
-  }
-
-  async listBatches(): Promise<BatchStatus[]> {
-    const all = this.loadAnnotations();
-    const countByDatapoint = new Map<string, number>();
-    for (const a of all) {
-      countByDatapoint.set(a.datapointId, (countByDatapoint.get(a.datapointId) || 0) + 1);
-    }
-
-    const stats = new Map<string, BatchStatus>();
-    for (const dp of SAMPLE_DATAPOINTS) {
-      const s = stats.get(dp.batch) || { batch: dp.batch, total: 0, completed: 0 };
-      s.total += 1;
-      if ((countByDatapoint.get(dp.id) || 0) >= 3) s.completed += 1;
-      stats.set(dp.batch, s);
-    }
-    return Array.from(stats.values());
-  }
-
-  async listCompletedExports(batch?: string): Promise<DatapointExport[]> {
-    const all = this.loadAnnotations();
-    const idsInBatch = batch
-      ? new Set(SAMPLE_DATAPOINTS.filter((dp) => dp.batch === batch).map((dp) => dp.id))
-      : null;
-
-    const byDatapoint = new Map<string, Annotation[]>();
-    for (const a of all) {
-      if (idsInBatch && !idsInBatch.has(a.datapointId)) continue;
-      const list = byDatapoint.get(a.datapointId) || [];
-      list.push(a);
-      byDatapoint.set(a.datapointId, list);
-    }
-
-    const exports: DatapointExport[] = [];
-    for (const [datapointId, anns] of byDatapoint) {
-      if (anns.length < 3) continue;
-      exports.push(toExport(datapointId, anns));
-    }
-    return exports;
-  }
-
-  async getCompletedExport(datapointId: string): Promise<DatapointExport | null> {
-    const all = this.loadAnnotations().filter((a) => a.datapointId === datapointId);
-    if (all.length < 3) return null;
-    return toExport(datapointId, all);
-  }
-}
-
-function toExport(datapointId: string, anns: Annotation[]): DatapointExport {
-  return {
-    datapoint_id: datapointId,
-    annotations: anns.map((a) => ({
-      annotator: a.rater,
-      naturalness: a.naturalness,
-      pronunciation_a: a.pronunciationA,
-      pronunciation_b: a.pronunciationB,
-      oddity: a.oddity,
-    })),
-  };
 }
