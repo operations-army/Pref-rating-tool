@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Preferential Rating</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f5f5f5;
+      color: #1a1a1a;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 2rem 1rem;
+    }
+    .container { max-width: 760px; width: 100%; }
+    h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
+    .subtitle { color: #666; margin-bottom: 1.5rem; }
+
+    .progress-text { font-size: 0.85rem; color: #666; margin-bottom: 0.5rem; }
+    .progress-bar { background: #e0e0e0; border-radius: 8px; height: 8px; margin-bottom: 1.5rem; overflow: hidden; }
+    .progress-fill { background: #2563eb; height: 100%; border-radius: 8px; transition: width 0.3s; }
+
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      padding: 1.5rem;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+      margin-bottom: 1.25rem;
+    }
+    .card-label {
+      font-size: 0.75rem;
+      color: #888;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      font-weight: 600;
+      margin-bottom: 0.5rem;
+    }
+    .transcript { font-size: 0.95rem; line-height: 1.6; color: #444; white-space: pre-line; margin-bottom: 0.75rem; }
+    .reply-text { font-size: 1.1rem; font-weight: 500; line-height: 1.6; margin-bottom: 0.75rem; }
+    audio { width: 100%; height: 36px; }
+
+    .option-row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1.25rem; }
+    .option-card { background: #fafafa; border-radius: 10px; padding: 1rem; border: 1px solid #eee; }
+    .option-title { font-size: 0.85rem; font-weight: 600; margin-bottom: 0.5rem; }
+    .option-title.a { color: #0d9488; }
+    .option-title.b { color: #b45309; }
+
+    .question { margin-bottom: 1.5rem; }
+    .question-title { font-size: 0.95rem; font-weight: 600; margin-bottom: 0.6rem; }
+    .scale-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+    .scale-label { font-size: 0.75rem; color: #888; flex: none; }
+    .scale-label.left { text-align: right; }
+    .scale-btns { display: flex; gap: 0.4rem; }
+    .scale-btn {
+      width: 38px; height: 38px;
+      border-radius: 8px;
+      border: 1.5px solid #d1d5db;
+      background: #fff;
+      cursor: pointer;
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: #374151;
+      transition: all 0.15s;
+    }
+    .scale-btn:hover { border-color: #2563eb; }
+    .scale-btn.selected { background: #2563eb; border-color: #2563eb; color: #fff; }
+
+    .score-guide { margin: 0.5rem 0 0.25rem; border: 1px solid #eee; border-radius: 8px; overflow: hidden; }
+    .score-guide-row { display: flex; gap: 0.75rem; padding: 0.35rem 0.6rem; font-size: 0.78rem; color: #555; }
+    .score-guide-row:nth-child(odd) { background: #fafafa; }
+    .score-guide-score { flex: none; width: 1.2rem; font-weight: 700; color: #374151; }
+
+    .oddity-row { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
+    .oddity-row label { font-size: 0.9rem; cursor: pointer; }
+    textarea.oddity-notes {
+      display: none;
+      width: 100%;
+      min-height: 70px;
+      padding: 0.65rem;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.9rem;
+      margin-top: 0.5rem;
+    }
+    textarea.oddity-notes.visible { display: block; }
+
+    .actions { display: flex; justify-content: flex-end; }
+    .btn {
+      padding: 0.75rem 1.5rem;
+      border: none;
+      border-radius: 8px;
+      font-size: 1rem;
+      font-weight: 500;
+      cursor: pointer;
+      background: #2563eb;
+      color: #fff;
+      transition: opacity 0.2s;
+    }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn:hover:not(:disabled) { background: #1d4ed8; }
+
+    .status-msg { text-align: center; padding: 3rem 1rem; color: #666; }
+    .status-msg h2 { color: #1a1a1a; margin-bottom: 0.5rem; }
+
+    .rater-input {
+      font-size: 0.85rem;
+      padding: 0.4rem 0.6rem;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div style="display:flex; align-items:baseline; justify-content:space-between;">
+      <h1>Preferential Rating</h1>
+      <a href="/export" style="font-size:0.85rem; color:#2563eb; text-decoration:none;">Download completed &rarr;</a>
+    </div>
+    <p class="subtitle" id="raterName"></p>
+
+    <div class="progress-text" id="progressText"></div>
+    <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+
+    <div id="area">
+      <div class="status-msg" id="loadingMsg">Loading queue...</div>
+    </div>
+  </div>
+
+  <script>
+    let queue = [];
+    let currentIndex = 0;
+    let answers = { naturalness: null, pronunciationA: null, pronunciationB: null, oddity: "" };
+
+    const rater = new URLSearchParams(window.location.search).get("rater");
+    const base = window.location.pathname.replace(/\/(index\.html)?$/, "");
+    const API = `${base}/api`;
+
+    async function fetchQueue() {
+      const res = await fetch(`${API}/queue?rater=${encodeURIComponent(rater)}`);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || res.statusText);
+      }
+      return res.json();
+    }
+
+    async function tryRefillQueue() {
+      try {
+        const data = await fetchQueue();
+        const fresh = data.queue || [];
+        if (fresh.length === 0) return false;
+        queue = fresh;
+        currentIndex = 0;
+        return true;
+      } catch (err) {
+        console.error("[rating] refill failed:", err);
+        return false;
+      }
+    }
+
+    async function init() {
+      if (!rater) {
+        document.getElementById("area").innerHTML =
+          '<div class="status-msg"><h2>No rater specified</h2><p>Add ?rater=firstname.lastname to the URL</p></div>';
+        return;
+      }
+      document.getElementById("raterName").textContent = `Rater: ${rater}`;
+
+      try {
+        const data = await fetchQueue();
+        queue = data.queue || [];
+        currentIndex = 0;
+        if (queue.length === 0) {
+          showAllCaughtUp();
+          return;
+        }
+        renderCurrent();
+      } catch (err) {
+        document.getElementById("area").innerHTML =
+          `<div class="status-msg"><h2>Error loading queue</h2><p>${err.message}</p></div>`;
+      }
+    }
+
+    function showAllCaughtUp() {
+      document.getElementById("progressText").textContent = "";
+      document.getElementById("progressFill").style.width = "0%";
+      document.getElementById("area").innerHTML =
+        '<div class="status-msg"><h2>All caught up</h2><p>No datapoints waiting for you right now.</p></div>';
+    }
+
+    function resetAnswers() {
+      answers = { naturalness: null, pronunciationA: null, pronunciationB: null, oddity: "" };
+    }
+
+    function scaleButtons(question, count, selected) {
+      let html = '<div class="scale-btns">';
+      for (let i = 1; i <= count; i++) {
+        html += `<button type="button" class="scale-btn${i === selected ? " selected" : ""}" data-q="${question}" data-v="${i}">${i}</button>`;
+      }
+      html += "</div>";
+      return html;
+    }
+
+    // Pronunciation scoring guide — SOP wording only, nothing invented. The
+    // SOP defines 3 named categories (bad / decent / good) and the client
+    // confirmed a 5-point scale but never supplied new 5-point wording, so
+    // scores 2 and 4 are intentionally left unlabeled rather than guessed.
+    // Direction (1=bad...5=good) matches the SOP's own listed order; their
+    // tool's 3-point widget ran backwards (3=bad, 1=good), which was one of
+    // the mismatches already flagged.
+    const PRONUNCIATION_GUIDE = [
+      { score: 1, text: "Bad pronunciation (includes misformed words, nonintelligible)" },
+      { score: 3, text: "Decent pronunciation (slightly unclear, but still intelligible)" },
+      { score: 5, text: "Good pronunciation (clear, enunciated, and understandable)" },
+    ];
+
+    function scoreGuideHtml() {
+      return (
+        '<div class="score-guide">' +
+        PRONUNCIATION_GUIDE.map(
+          (row) =>
+            `<div class="score-guide-row"><span class="score-guide-score">${row.score}</span><span>${row.text}</span></div>`,
+        ).join("") +
+        "</div>"
+      );
+    }
+
+    function renderCurrent() {
+      if (currentIndex < 0 || currentIndex >= queue.length) {
+        showAllCaughtUp();
+        return;
+      }
+      resetAnswers();
+
+      const dp = queue[currentIndex];
+      document.getElementById("progressText").textContent =
+        `Datapoint ${currentIndex + 1} of ${queue.length} in this batch`;
+      document.getElementById("progressFill").style.width =
+        `${Math.round(((currentIndex) / queue.length) * 100)}%`;
+
+      const area = document.getElementById("area");
+      area.innerHTML =
+        `<div class="card">` +
+          `<div class="card-label">Reference / context</div>` +
+          `<div class="transcript">${escapeHtml(dp.contextText || "")}</div>` +
+          `<audio controls preload="none" src="${dp.contextAudio}"></audio>` +
+          (dp.replyText ? `<div class="reply-text" style="margin-top:0.75rem;">${escapeHtml(dp.replyText)}</div>` : "") +
+        `</div>` +
+
+        `<div class="option-row">` +
+          `<div class="option-card">` +
+            `<div class="option-title a">Option A</div>` +
+            `<audio controls preload="none" src="${dp.optionAAudio}"></audio>` +
+          `</div>` +
+          `<div class="option-card">` +
+            `<div class="option-title b">Option B</div>` +
+            `<audio controls preload="none" src="${dp.optionBAudio}"></audio>` +
+          `</div>` +
+        `</div>` +
+
+        `<div class="card">` +
+          `<div class="question">` +
+            `<div class="question-title">Q1 &middot; Which sounds more human-like, natural, and conversational?</div>` +
+            `<div class="scale-row">` +
+              `<span class="scale-label left">A more natural</span>` +
+              scaleButtons("naturalness", 7, answers.naturalness) +
+              `<span class="scale-label">B more natural</span>` +
+            `</div>` +
+          `</div>` +
+
+          `<div class="question">` +
+            `<div class="question-title">Q2 &middot; Pronunciation / clarity of Option A</div>` +
+            `<div class="scale-row">` +
+              `<span class="scale-label left">Bad</span>` +
+              scaleButtons("pronunciationA", 5, answers.pronunciationA) +
+              `<span class="scale-label">Good</span>` +
+            `</div>` +
+            scoreGuideHtml() +
+          `</div>` +
+
+          `<div class="question">` +
+            `<div class="question-title">Q3 &middot; Pronunciation / clarity of Option B</div>` +
+            `<div class="scale-row">` +
+              `<span class="scale-label left">Bad</span>` +
+              scaleButtons("pronunciationB", 5, answers.pronunciationB) +
+              `<span class="scale-label">Good</span>` +
+            `</div>` +
+            scoreGuideHtml() +
+          `</div>` +
+
+          `<div class="question">` +
+            `<div class="question-title">Q4 &middot; Anything odd about this pair?</div>` +
+            `<div class="oddity-row">` +
+              `<input type="checkbox" id="oddityCheck">` +
+              `<label for="oddityCheck">Voices sound different, background noise, long silences, extra syllables, laughs, backchanneling, etc.</label>` +
+            `</div>` +
+            `<textarea class="oddity-notes" id="oddityNotes" placeholder="Briefly describe what sounded off"></textarea>` +
+          `</div>` +
+
+          `<div class="actions">` +
+            `<button class="btn" id="submitBtn" disabled>Submit &amp; next</button>` +
+          `</div>` +
+        `</div>`;
+
+      area.querySelectorAll(".scale-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const q = btn.dataset.q;
+          const v = Number(btn.dataset.v);
+          answers[q] = v;
+          area.querySelectorAll(`.scale-btn[data-q="${q}"]`).forEach((b) => {
+            b.classList.toggle("selected", Number(b.dataset.v) === v);
+          });
+          updateSubmitState();
+        });
+      });
+
+      const oddityCheck = document.getElementById("oddityCheck");
+      const oddityNotes = document.getElementById("oddityNotes");
+      oddityCheck.addEventListener("change", () => {
+        oddityNotes.classList.toggle("visible", oddityCheck.checked);
+        if (oddityCheck.checked) {
+          oddityNotes.focus();
+        } else {
+          oddityNotes.value = "";
+        }
+        updateSubmitState();
+      });
+      // Typing (or deleting) notes can flip whether the box counts as "filled in".
+      oddityNotes.addEventListener("input", updateSubmitState);
+
+      document.getElementById("submitBtn").addEventListener("click", submitCurrent);
+    }
+
+    function updateSubmitState() {
+      const oddityCheck = document.getElementById("oddityCheck");
+      const oddityNotes = document.getElementById("oddityNotes");
+      // If the oddity box is checked, a note is required — otherwise "flagged
+      // but blank" and "not flagged" would both submit as an empty string.
+      const oddityOk = !oddityCheck.checked || (oddityNotes.value || "").trim().length > 0;
+      const ready =
+        answers.naturalness !== null &&
+        answers.pronunciationA !== null &&
+        answers.pronunciationB !== null &&
+        oddityOk;
+      document.getElementById("submitBtn").disabled = !ready;
+    }
+
+    function escapeHtml(s) {
+      return (s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    async function submitCurrent() {
+      const dp = queue[currentIndex];
+      const oddityCheck = document.getElementById("oddityCheck");
+      const oddityNotes = document.getElementById("oddityNotes");
+      const oddity = oddityCheck.checked ? (oddityNotes.value || "").trim() : "";
+
+      const btn = document.getElementById("submitBtn");
+      btn.disabled = true;
+      btn.textContent = "Submitting...";
+
+      try {
+        const res = await fetch(`${API}/rate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            datapointId: dp.id,
+            rater,
+            naturalness: answers.naturalness,
+            pronunciationA: answers.pronunciationA,
+            pronunciationB: answers.pronunciationB,
+            oddity,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Submit failed");
+
+        queue.splice(currentIndex, 1);
+        if (currentIndex >= queue.length) currentIndex = queue.length - 1;
+        if (queue.length === 0) {
+          const gotMore = await tryRefillQueue();
+          if (!gotMore) {
+            showAllCaughtUp();
+            return;
+          }
+        }
+        renderCurrent();
+      } catch (err) {
+        alert(`Submit failed: ${err.message}`);
+        btn.disabled = false;
+        btn.textContent = "Submit & next";
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
