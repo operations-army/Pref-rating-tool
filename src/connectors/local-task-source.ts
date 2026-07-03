@@ -1,39 +1,30 @@
-import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Annotation, AnnotationInput, BatchStatus, Datapoint, DatapointExport, TaskSource } from "./types";
+import { makeAnnotationStore, type AnnotationStore } from "./annotation-store";
 
-// Generic in-memory-datapoints + JSON-file-backed-annotations TaskSource.
+// Generic in-memory-datapoints + pluggable-annotation-storage TaskSource.
 // Handles the 3-distinct-raters gating, batching, and export logic — the
 // same engine whether the datapoints behind it are 6 placeholder tones
 // (DemoTaskSource) or the real 50-row test set (DriveTaskSource). Only the
 // datapoint list differs; this class doesn't care where it came from.
+//
+// Where annotations actually get PERSISTED is a separate concern (see
+// annotation-store.ts) — local JSON file by default, or Supabase when
+// ANNOTATION_STORE=supabase. Local files don't survive a Render redeploy
+// (no persistent disk on a plain web service), so anything beyond quick
+// local testing should run on Supabase.
 
 export class LocalTaskSource implements TaskSource {
-  private annotationsFile: string;
+  private store: AnnotationStore;
 
   constructor(
     private datapoints: Datapoint[],
-    dataDir = "./data",
+    storeOrDataDir: AnnotationStore | string = "./data",
   ) {
-    if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true });
-    this.annotationsFile = join(dataDir, "annotations.json");
-    if (!existsSync(this.annotationsFile)) writeFileSync(this.annotationsFile, "[]");
-  }
-
-  private loadAnnotations(): Annotation[] {
-    try {
-      return JSON.parse(readFileSync(this.annotationsFile, "utf-8")) as Annotation[];
-    } catch {
-      return [];
-    }
-  }
-
-  private saveAnnotations(all: Annotation[]): void {
-    writeFileSync(this.annotationsFile, JSON.stringify(all, null, 2));
+    this.store = typeof storeOrDataDir === "string" ? makeAnnotationStore(storeOrDataDir) : storeOrDataDir;
   }
 
   async getQueueForRater(rater: string, batchSize: number): Promise<Datapoint[]> {
-    const all = this.loadAnnotations();
+    const all = await this.store.loadAll();
     const raterLower = rater.toLowerCase();
 
     return this.datapoints
@@ -47,30 +38,11 @@ export class LocalTaskSource implements TaskSource {
   }
 
   async submitAnnotation(input: AnnotationInput): Promise<void> {
-    const all = this.loadAnnotations();
-    const raterLower = input.rater.toLowerCase();
-
-    // Overwrite this rater's own prior submission for this datapoint (lets
-    // someone correct a mis-click) rather than double-counting them.
-    const filtered = all.filter(
-      (a) => !(a.datapointId === input.datapointId && a.rater.toLowerCase() === raterLower),
-    );
-
-    filtered.push({
-      datapointId: input.datapointId,
-      rater: input.rater,
-      naturalness: input.naturalness,
-      pronunciationA: input.pronunciationA,
-      pronunciationB: input.pronunciationB,
-      oddity: input.oddity || "",
-      submittedAt: new Date().toISOString(),
-    });
-
-    this.saveAnnotations(filtered);
+    await this.store.upsert(input);
   }
 
   async listBatches(): Promise<BatchStatus[]> {
-    const all = this.loadAnnotations();
+    const all = await this.store.loadAll();
     const countByDatapoint = new Map<string, number>();
     for (const a of all) {
       countByDatapoint.set(a.datapointId, (countByDatapoint.get(a.datapointId) || 0) + 1);
@@ -87,7 +59,7 @@ export class LocalTaskSource implements TaskSource {
   }
 
   async listCompletedExports(batch?: string): Promise<DatapointExport[]> {
-    const all = this.loadAnnotations();
+    const all = await this.store.loadAll();
     const idsInBatch = batch ? new Set(this.datapoints.filter((dp) => dp.batch === batch).map((dp) => dp.id)) : null;
 
     const byDatapoint = new Map<string, Annotation[]>();
@@ -107,13 +79,13 @@ export class LocalTaskSource implements TaskSource {
   }
 
   async getCompletedExport(datapointId: string): Promise<DatapointExport | null> {
-    const all = this.loadAnnotations().filter((a) => a.datapointId === datapointId);
+    const all = (await this.store.loadAll()).filter((a) => a.datapointId === datapointId);
     if (all.length < 3) return null;
     return toExport(datapointId, all);
   }
 
   async listAllAnnotations(rater?: string): Promise<Annotation[]> {
-    const all = this.loadAnnotations();
+    const all = await this.store.loadAll();
     if (!rater) return all;
     const raterLower = rater.toLowerCase();
     return all.filter((a) => a.rater.toLowerCase() === raterLower);
