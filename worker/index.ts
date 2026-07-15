@@ -119,12 +119,7 @@ async function createR2AudioResponse(request: Request, env?: Env) {
   const serviceKey = await hmac(regionKey, service);
   const signingKey = await hmac(serviceKey, "aws4_request");
   const signature = toHex(await hmac(signingKey, stringToSign));
-  const authorization = [
-    "AWS4-HMAC-SHA256",
-    `Credential=${accessKeyId}/${credentialScope}`,
-    `SignedHeaders=${signedHeaders}`,
-    `Signature=${signature}`,
-  ].join(", ");
+  const authorization = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
   const headers = new Headers({
     Authorization: authorization,
