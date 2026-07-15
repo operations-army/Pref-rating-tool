@@ -1,0 +1,765 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+type VoiceRecording = Record<string, unknown>;
+
+type Comparison = {
+  id: string;
+  aId: string;
+  bId: string;
+  aUrl: string;
+  bUrl: string;
+  referenceText: string;
+  responseText: string;
+  tags: string[];
+};
+
+type LoadState = "loading" | "ready" | "empty" | "error";
+
+const scale = [
+  "A much more human",
+  "A more human",
+  "A slightly more human",
+  "Both equally human",
+  "B slightly more human",
+  "B more human",
+  "B much more human",
+];
+
+const sampleComparisons: Comparison[] = [
+  {
+    id: "sample-001",
+    aId: "sample-a-001",
+    bId: "sample-b-001",
+    aUrl: "https://actions.google.com/sounds/v1/alarms/beep_short.ogg",
+    bUrl: "https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg",
+    referenceText: "Right, the callback number should be (406) 218-9034.",
+    responseText:
+      "Got it, I have (406) 218-9034 as the callback number, and I'll keep the same delivery window noted.",
+    tags: ["calm", "numbers"],
+  },
+  {
+    id: "sample-002",
+    aId: "sample-a-002",
+    bId: "sample-b-002",
+    aUrl: "https://actions.google.com/sounds/v1/cartoon/wood_plank_flicks.ogg",
+    bUrl: "https://actions.google.com/sounds/v1/cartoon/pop.ogg",
+    referenceText:
+      "Hi, I'm calling about a duplicate charge on my subscription invoice from yesterday.",
+    responseText:
+      "Absolutely, I can help with that. I'll pull up the billing record and compare the invoice to recent payments.",
+    tags: ["calm", "service_hr"],
+  },
+];
+
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
+const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const comparisonsTable = process.env.NEXT_PUBLIC_COMPARISONS_TABLE || "voice_recordings";
+const r2BaseUrl = process.env.NEXT_PUBLIC_R2_PUBLIC_BASE_URL?.replace(/\/$/, "");
+const datasetPrefix =
+  process.env.NEXT_PUBLIC_DATASET_PREFIX ?? "render_jul9_diverse_mix_2";
+
+function getText(row: VoiceRecording, keys: string[]) {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number") return String(value);
+  }
+  return "";
+}
+
+function getMetadata(row: VoiceRecording) {
+  const metadata = row.metadata;
+  if (metadata && typeof metadata === "object" && !Array.isArray(metadata)) {
+    return metadata as Record<string, unknown>;
+  }
+  if (typeof metadata === "string" && metadata.trim()) {
+    try {
+      const parsed = JSON.parse(metadata);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function getMetadataText(row: VoiceRecording, keys: string[]) {
+  const metadata = getMetadata(row);
+  for (const key of keys) {
+    const value = metadata[key] ?? row[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+function getTags(row: VoiceRecording) {
+  const metadata = getMetadata(row);
+  const tags = metadata.prompt_tags;
+  if (!tags || typeof tags !== "object" || Array.isArray(tags)) return [];
+  return Object.values(tags)
+    .filter((value): value is string | number | boolean =>
+      ["string", "number", "boolean"].includes(typeof value),
+    )
+    .map(String)
+    .filter((value) => value && value !== "true" && value !== "false")
+    .slice(0, 3);
+}
+
+function signableAudioPath(path: string) {
+  const cleanPath = path.replace(/^\/+/, "");
+  if (r2BaseUrl) return `${r2BaseUrl}/${cleanPath}`;
+  return `/api/audio-url?key=${encodeURIComponent(cleanPath)}`;
+}
+
+function buildAudioUrl(row: VoiceRecording, directKeys: string[], pathKeys: string[]) {
+  const direct = getText(row, directKeys);
+  if (direct) return direct;
+
+  const path = getText(row, pathKeys);
+  if (path) return signableAudioPath(path);
+
+  return "";
+}
+
+function buildSingleRecordingUrl(row: VoiceRecording) {
+  const url = buildAudioUrl(
+    row,
+    [
+      "audio_url",
+      "public_url",
+      "r2_url",
+      "url",
+      "signed_url",
+      "storage_url",
+    ],
+    ["file_path", "path", "object_key", "r2_key", "key"],
+  );
+  if (url) return url;
+
+  const filename = getText(row, ["filename", "file_name", "name"]);
+  if (filename) return signableAudioPath(`${datasetPrefix}/${filename}`);
+  return "";
+}
+
+function normalizeComparisons(rows: VoiceRecording[]) {
+  const pairedRows = rows
+    .map((row, index) => {
+      const aUrl = buildAudioUrl(
+        row,
+        [
+          "audio_a_url",
+          "a_audio_url",
+          "option_1_url",
+          "option1_url",
+          "clip_a_url",
+          "response_a_url",
+        ],
+        [
+          "audio_a_key",
+          "audio_a_path",
+          "a_audio_key",
+          "a_audio_path",
+          "option_1_key",
+          "option1_key",
+          "clip_a_key",
+          "response_a_key",
+          "audio_a_filename",
+          "a_audio_filename",
+          "option_1_filename",
+          "option1_filename",
+        ],
+      );
+      const bUrl = buildAudioUrl(
+        row,
+        [
+          "audio_b_url",
+          "b_audio_url",
+          "option_2_url",
+          "option2_url",
+          "clip_b_url",
+          "response_b_url",
+        ],
+        [
+          "audio_b_key",
+          "audio_b_path",
+          "b_audio_key",
+          "b_audio_path",
+          "option_2_key",
+          "option2_key",
+          "clip_b_key",
+          "response_b_key",
+          "audio_b_filename",
+          "b_audio_filename",
+          "option_2_filename",
+          "option2_filename",
+        ],
+      );
+
+      if (!aUrl || !bUrl) return null;
+
+      const id =
+        getText(row, ["comparison_id", "pair_id", "id", "datapoint_id"]) ||
+        `comparison-${index}`;
+      const aId =
+        getText(row, ["audio_a_id", "a_audio_id", "option_1_id", "clip_a_id"]) ||
+        `${id}:a`;
+      const bId =
+        getText(row, ["audio_b_id", "b_audio_id", "option_2_id", "clip_b_id"]) ||
+        `${id}:b`;
+      const referenceText = getMetadataText(row, [
+        "reference_text",
+        "context_ref",
+        "reference",
+        "prompt",
+      ]);
+      const responseText = getMetadataText(row, [
+        "response_text",
+        "reply",
+        "response",
+        "transcript_text",
+      ]);
+
+      return { id, aId, bId, aUrl, bUrl, referenceText, responseText, tags: getTags(row) };
+    })
+    .filter(Boolean) as Comparison[];
+
+  if (pairedRows.length) return pairedRows;
+
+  const records = rows
+    .map((row, index) => {
+      const id =
+        getText(row, ["id", "recording_id", "voice_recording_id", "file_id"]) ||
+        `voice-${index}`;
+      return { id, url: buildSingleRecordingUrl(row) };
+    })
+    .filter((row) => row.url);
+
+  const comparisons: Comparison[] = [];
+  for (let i = 0; i + 1 < records.length; i += 2) {
+    const a = records[i];
+    const b = records[i + 1];
+    comparisons.push({
+      id: `${a.id}__${b.id}`,
+      aId: a.id,
+      bId: b.id,
+      aUrl: a.url,
+      bUrl: b.url,
+      referenceText: "",
+      responseText: "",
+      tags: [],
+    });
+  }
+  return comparisons;
+}
+
+async function supabaseFetch(path: string, init: RequestInit = {}) {
+  if (!supabaseUrl || !supabaseKey) {
+    throw new Error("Supabase env vars are not configured.");
+  }
+
+  const response = await fetch(`${supabaseUrl}/rest/v1/${path}`, {
+    ...init,
+    headers: {
+      apikey: supabaseKey,
+      Authorization: `Bearer ${supabaseKey}`,
+      "Content-Type": "application/json",
+      Prefer: "return=representation",
+      ...init.headers,
+    },
+  });
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(message || `Supabase request failed (${response.status})`);
+  }
+
+  if (response.status === 204) return null;
+  return response.json();
+}
+
+function getInitialAnnotator() {
+  if (typeof window === "undefined") return "";
+  const params = new URLSearchParams(window.location.search);
+  return (
+    params.get("annotator") ||
+    params.get("contributor") ||
+    params.get("rater") ||
+    window.localStorage.getItem("opsarmy_humanness_annotator") ||
+    ""
+  );
+}
+
+function createPrefRatingPayload({
+  current,
+  annotator,
+  rating,
+  bothBad,
+  badReason,
+}: {
+  current: Comparison;
+  annotator: string;
+  rating: number | null;
+  bothBad: boolean;
+  badReason: string;
+}) {
+  return {
+    datapoint_id: current.id,
+    rater: annotator.trim(),
+    naturalness: rating ?? 4,
+    pronunciation_a: 0,
+    pronunciation_b: 0,
+    oddity: JSON.stringify({
+      flow: "human_likeness_1_7_v1",
+      audio_a_id: current.aId,
+      audio_b_id: current.bId,
+      both_bad: bothBad,
+      note: badReason.trim(),
+    }),
+    submitted_at: new Date().toISOString(),
+  };
+}
+
+export default function Home() {
+  const [annotator, setAnnotator] = useState("");
+  const [draftAnnotator, setDraftAnnotator] = useState("");
+  const [comparisons, setComparisons] = useState<Comparison[]>([]);
+  const [ratedIds, setRatedIds] = useState<Set<string>>(new Set());
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [rating, setRating] = useState<number | null>(null);
+  const [heardA, setHeardA] = useState(false);
+  const [heardB, setHeardB] = useState(false);
+  const [bothBad, setBothBad] = useState(false);
+  const [badReason, setBadReason] = useState("");
+  const [state, setState] = useState<LoadState>("loading");
+  const [message, setMessage] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const startedAt = useRef(Date.now());
+
+  const current = comparisons[currentIndex];
+  const configured = Boolean(supabaseUrl && supabaseKey);
+
+  const unratedTotal = useMemo(
+    () => comparisons.filter((item) => !ratedIds.has(item.id)).length,
+    [comparisons, ratedIds],
+  );
+
+  const resetComparison = useCallback(() => {
+    setRating(null);
+    setHeardA(false);
+    setHeardB(false);
+    setBothBad(false);
+    setBadReason("");
+    startedAt.current = Date.now();
+  }, []);
+
+  const moveToNextUnrated = useCallback(
+    (items: Comparison[], rated: Set<string>, start = 0) => {
+      const next = items.findIndex((item, index) => index >= start && !rated.has(item.id));
+      if (next >= 0) {
+        setCurrentIndex(next);
+        setState("ready");
+        resetComparison();
+        return;
+      }
+
+      const wrapped = items.findIndex((item) => !rated.has(item.id));
+      if (wrapped >= 0) {
+        setCurrentIndex(wrapped);
+        setState("ready");
+        resetComparison();
+        return;
+      }
+
+      setState("empty");
+    },
+    [resetComparison],
+  );
+
+  useEffect(() => {
+    const initial = getInitialAnnotator();
+    setAnnotator(initial);
+    setDraftAnnotator(initial);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadQueue() {
+      setState("loading");
+      setMessage("");
+
+      try {
+        if (!configured) {
+          if (cancelled) return;
+          setComparisons(sampleComparisons);
+          setRatedIds(new Set());
+          setCurrentIndex(0);
+          setState("ready");
+          resetComparison();
+          return;
+        }
+
+        const [recordings, existingRatings] = await Promise.all([
+          supabaseFetch(
+            `${comparisonsTable}?select=*&is_active=eq.true&order=created_at.asc&limit=2000`,
+          ),
+          annotator
+            ? supabaseFetch(
+                `pref_ratings?select=datapoint_id&rater=eq.${encodeURIComponent(
+                  annotator,
+                )}`,
+              )
+            : Promise.resolve([]),
+        ]);
+
+        if (cancelled) return;
+
+        const items = normalizeComparisons(recordings as VoiceRecording[]);
+        const rated = new Set(
+          ((existingRatings as Array<{ datapoint_id?: string }>) || [])
+            .map((row) => row.datapoint_id)
+            .filter(Boolean) as string[],
+        );
+
+        setComparisons(items);
+        setRatedIds(rated);
+
+        if (!items.length) {
+          setState("empty");
+          setMessage("No playable audio comparisons were found.");
+          return;
+        }
+
+        moveToNextUnrated(items, rated);
+      } catch (error) {
+        if (cancelled) return;
+        setState("error");
+        setMessage(error instanceof Error ? error.message : "Unable to load comparisons.");
+      }
+    }
+
+    loadQueue();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [annotator, configured, moveToNextUnrated, resetComparison]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.target instanceof HTMLInputElement) return;
+      const value = Number(event.key);
+      if (value >= 1 && value <= 7) setRating(value);
+      if (event.key === "Enter" && rating) {
+        const button = document.querySelector<HTMLButtonElement>("[data-submit-rating]");
+        button?.click();
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [rating]);
+
+  function saveAnnotator(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = draftAnnotator.trim();
+    setAnnotator(trimmed);
+    window.localStorage.setItem("opsarmy_humanness_annotator", trimmed);
+  }
+
+  async function submitRating() {
+    if (!current || (!rating && !bothBad) || !heardA || !heardB || isSaving) return;
+    if (!annotator.trim()) {
+      setMessage("Enter an annotator ID before submitting.");
+      return;
+    }
+
+    setIsSaving(true);
+    setMessage("");
+
+    const payload = createPrefRatingPayload({
+      current,
+      annotator,
+      rating,
+      bothBad,
+      badReason,
+    });
+
+    try {
+      if (configured) {
+        await supabaseFetch("pref_ratings", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+      }
+
+      const nextRated = new Set(ratedIds).add(current.id);
+      setRatedIds(nextRated);
+      moveToNextUnrated(comparisons, nextRated, currentIndex + 1);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "Unable to save this rating.";
+      if (text.includes("duplicate") || text.includes("23505")) {
+        const nextRated = new Set(ratedIds).add(current.id);
+        setRatedIds(nextRated);
+        moveToNextUnrated(comparisons, nextRated, currentIndex + 1);
+      } else {
+        setMessage(text);
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  const canSubmit = Boolean(
+    current && (rating || bothBad) && heardA && heardB && annotator.trim() && !isSaving,
+  );
+
+  return (
+    <main className="min-h-screen bg-[#10141c] text-slate-100">
+      <section className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-8 sm:px-6 lg:px-8">
+        <header className="flex flex-col gap-5 border-b border-slate-700/70 pb-7">
+          <p className="font-mono text-xs uppercase tracking-[0.24em] text-blue-400">
+            OpsArmy Humanness Rating
+          </p>
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <h1 className="text-3xl font-semibold tracking-normal text-slate-50">
+                Rate conversations
+              </h1>
+              <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
+                Listen to both anonymous clips, then score which response sounds more
+                human. The page hides filenames and model labels to reduce bias.
+              </p>
+            </div>
+
+            <form className="annotator-form" onSubmit={saveAnnotator}>
+              <label htmlFor="annotator">Annotator</label>
+              <div>
+                <input
+                  id="annotator"
+                  value={draftAnnotator}
+                  onChange={(event) => setDraftAnnotator(event.target.value)}
+                  placeholder="your-name-or-id"
+                />
+                <button type="submit">Set</button>
+              </div>
+            </form>
+          </div>
+
+          <div className="rounded-md border-l-4 border-blue-500 bg-[#162033] px-4 py-3 text-sm leading-6 text-slate-200">
+            <strong className="text-blue-300">Rank human-likeness only:</strong> ignore
+            transcript content and hidden source details. Submit is enabled after both clips
+            have been played.
+          </div>
+        </header>
+
+        <section className="status-row">
+          <span>
+            {configured ? "Supabase connected" : "Sample mode"}
+          </span>
+          <span>
+            {state === "ready" && current
+              ? `Comparison ${currentIndex + 1} of ${comparisons.length}`
+              : `${comparisons.length} comparisons`}
+          </span>
+          <span>{Math.max(comparisons.length - unratedTotal, 0)} rated</span>
+        </section>
+
+        {state === "loading" && <Panel title="Loading queue" text="Finding the next unrated comparison." />}
+
+        {state === "error" && (
+          <Panel title="Could not load ratings" text={message || "Check the Supabase settings and table policies."} tone="error" />
+        )}
+
+        {state === "empty" && (
+          <Panel title="Queue complete" text={message || "There are no unrated comparisons left for this annotator."} />
+        )}
+
+        {state === "ready" && current && (
+          <article className="comparison-card">
+            <div className="comparison-card__heading">
+              <div>
+                <p className="font-mono text-xs uppercase tracking-[0.18em] text-blue-400">
+                  Blind pair
+                </p>
+                <h2>Which response is more human?</h2>
+              </div>
+              <div className="heading-meta">
+                {current.tags.map((tag) => (
+                  <span key={tag}>{tag}</span>
+                ))}
+                <p className="completion-pill">
+                  {heardA && heardB ? "Ready to rate" : "Listen to both clips"}
+                </p>
+              </div>
+            </div>
+
+            {(current.referenceText || current.responseText) && (
+              <section className="transcript-panel" aria-label="Conversation text">
+                {current.referenceText && (
+                  <p>
+                    <span>A</span>
+                    {current.referenceText}
+                  </p>
+                )}
+                {current.responseText && (
+                  <p>
+                    <span>B</span>
+                    {current.responseText}
+                  </p>
+                )}
+              </section>
+            )}
+
+            <div className="audio-grid">
+              <AudioCard
+                label="A"
+                src={current.aUrl}
+                heard={heardA}
+                onPlayed={() => setHeardA(true)}
+              />
+              <AudioCard
+                label="B"
+                src={current.bUrl}
+                heard={heardB}
+                onPlayed={() => setHeardB(true)}
+              />
+            </div>
+
+            <fieldset className="scale-panel">
+              <legend>1-7 human-likeness scale</legend>
+              <div className="scale-options" role="radiogroup" aria-label="Human-likeness rating">
+                {scale.map((label, index) => {
+                  const value = index + 1;
+                  return (
+                    <label key={label} className={rating === value ? "selected" : ""}>
+                      <input
+                        type="radio"
+                        name="rating"
+                        value={value}
+                        checked={rating === value}
+                        onChange={() => setRating(value)}
+                      />
+                      <span>{value}</span>
+                      <small>{label}</small>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            <section className="both-bad-panel">
+              <label className="both-bad-check">
+                <input
+                  type="checkbox"
+                  checked={bothBad}
+                  onChange={(event) => setBothBad(event.target.checked)}
+                />
+                <span>Both bad?</span>
+              </label>
+              <input
+                className="bad-reason-input"
+                value={badReason}
+                onChange={(event) => setBadReason(event.target.value)}
+                placeholder="Why? (note if bad)"
+                aria-label="Why are both bad?"
+              />
+            </section>
+
+            {message && <p className="form-message">{message}</p>}
+
+            <div className="actions">
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={resetComparison}
+              >
+                Reset listens
+              </button>
+              <button
+                data-submit-rating
+                className="primary-button"
+                type="button"
+                disabled={!canSubmit}
+                onClick={submitRating}
+              >
+                {isSaving ? "Saving..." : "Submit rating"}
+              </button>
+            </div>
+          </article>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function AudioCard({
+  label,
+  src,
+  heard,
+  onPlayed,
+}: {
+  label: "A" | "B";
+  src: string;
+  heard: boolean;
+  onPlayed: () => void;
+}) {
+  const [audioError, setAudioError] = useState("");
+
+  return (
+    <section className="audio-card">
+      <div className="audio-card__top">
+        <span className="clip-label">{label}</span>
+        <span className={heard ? "heard heard--yes" : "heard"}>{heard ? "played" : "not played"}</span>
+      </div>
+      <p>Response clip {label}</p>
+      <audio
+        controls
+        preload="none"
+        src={src}
+        onPlay={() => {
+          setAudioError("");
+          onPlayed();
+        }}
+        onEnded={onPlayed}
+        onError={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const media = event.currentTarget;
+          const code = media.error?.code;
+          const detail =
+            code === MediaError.MEDIA_ERR_NETWORK
+              ? "Network error while loading audio."
+              : code === MediaError.MEDIA_ERR_DECODE
+                ? "Browser could not decode this audio file."
+                : code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+                  ? "Audio source is unavailable or unsupported."
+                  : "Audio failed to load.";
+          setAudioError(`${detail} (${src})`);
+        }}
+      />
+      {audioError && <p className="audio-error">{audioError}</p>}
+    </section>
+  );
+}
+
+function Panel({
+  title,
+  text,
+  tone = "neutral",
+}: {
+  title: string;
+  text: string;
+  tone?: "neutral" | "error";
+}) {
+  return (
+    <section className={`panel panel--${tone}`}>
+      <h2>{title}</h2>
+      <p>{text}</p>
+    </section>
+  );
+}

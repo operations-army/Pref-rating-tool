@@ -1,132 +1,152 @@
-# preferential-rating-tool
+# OpsArmy Humanness Rating
 
-A web app for the preferential-data workflow: a rater listens to a context
-clip and two candidate replies (Option A / Option B), then answers 4
-questions. Each datapoint needs exactly **3 distinct raters** before it's
-considered complete and exportable.
+Blind A/B audio rating page modeled after the Phonic rater flow. Raters listen
+to clip A and clip B, choose a single 1-7 human-likeness score, and submit the
+rating to Supabase.
 
-Confirmed spec (client-confirmed as ground truth over their own web tool,
-which didn't match their written SOP):
+## What It Does
 
-1. **Naturalness** — one comparative question, 7-point scale (1 = Option A
-   much more natural ... 7 = Option B much more natural, 4 = tie). Covers
-   "human-like, natural, and flows conversationally."
-2. **Pronunciation of Option A** — independent rating, 5-point scale.
-3. **Pronunciation of Option B** — independent rating, 5-point scale.
-4. **Oddity flag** — checkbox + free text (empty string if nothing flagged).
+- Shows one anonymous comparison at a time.
+- Requires both clips to be played before submit is enabled.
+- Saves into the existing `pref_ratings` shape: `datapoint_id`, `rater`,
+  `naturalness`, `pronunciation_a`, `pronunciation_b`, `oddity`, and
+  `submitted_at`.
+- Skips comparisons already rated by the same annotator.
+- Supports keyboard shortcuts `1` through `7`; `Enter` submits when ready.
+- Uses sample audio automatically when Supabase env vars are not configured.
+- Signs private Cloudflare R2 audio URLs through `/api/audio-url`.
 
-4 fields × 3 raters = the "12 values per subfolder" the SOP describes.
+## Environment
 
-## Try it (demo data, no S3 needed)
-
-```bash
-bun install
-bun run dev   # then open http://localhost:3000/?rater=firstname.lastname
-```
-
-Demo mode ships with 6 sample datapoints (placeholder tone "audio" standing
-in for real clips) and persists submitted ratings to `./data/annotations.json`.
-Open the same URL with a couple of different `?rater=` values to see the
-3-annotator completion tracking work — a rater never sees a datapoint they've
-already rated, or one that already has all 3 annotations in.
-
-Check completed exports any time at `/api/export` (all finished datapoints)
-or `/api/export/:id` (one datapoint), in the client's delivery shape:
-
-```json
-{
-  "datapoint_id": "dp1",
-  "annotations": [
-    { "annotator": "Ornella.Scola", "naturalness": 5, "pronunciation_a": 4, "pronunciation_b": 3, "oddity": "" },
-    { "annotator": "Francesco.Furfaro", "naturalness": 4, "pronunciation_a": 5, "pronunciation_b": 3, "oddity": "Option B has a long silence mid-clip" },
-    { "annotator": "Guoyan.Wu", "naturalness": 5, "pronunciation_a": 4, "pronunciation_b": 4, "oddity": "" }
-  ]
-}
-```
-
-## Try it with real data (Google Drive)
-
-`RATING_TASK_SOURCE=drive` uses the actual 50-row test set: real text from
-the client's CSV export (baked into `src/connectors/real-data.ts`) and real
-audio clips streamed from a Shared Drive via the same service account the
-recording app uses for storage (read-only here — Viewer access is enough).
+Copy `.env.example` to `.env.local` and fill in:
 
 ```bash
-RATING_TASK_SOURCE=drive \
-GOOGLE_DRIVE_CREDENTIALS_FILE=/path/to/service-account.json \
-GOOGLE_DRIVE_SHARED_DRIVE_ID=0AOrFFg80avXjUk9PVA \
-bun run dev
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-public-anon-key
+NEXT_PUBLIC_COMPARISONS_TABLE=rlhf_humanness_comparisons
+NEXT_PUBLIC_R2_PUBLIC_BASE_URL=
+NEXT_PUBLIC_DATASET_PREFIX=render_jul9_diverse_mix_2
+R2_ENDPOINT=https://your-account-id.r2.cloudflarestorage.com
+R2_BUCKET=opsarmy
+R2_PREFIX=render_jul9_diverse_mix_2
+R2_ACCESS_KEY_ID=your-server-only-r2-access-key-id
+R2_SECRET_ACCESS_KEY=your-server-only-r2-secret-access-key
 ```
 
-At startup it lists every file in that Shared Drive once, matches filenames
-against `real-data.ts` (context/optionA/optionB per row), and serves audio
-through `/api/drive-audio?file=<id>` — the browser never talks to Drive
-directly. If a row's files can't be resolved (renamed/moved/deleted in
-Drive), it's skipped with a console warning rather than failing the whole
-batch.
+The frontend never receives R2 credentials. If `NEXT_PUBLIC_R2_PUBLIC_BASE_URL`
+is blank, audio object keys are routed through `/api/audio-url`, where the Worker
+creates a short-lived signed R2 URL and redirects the browser.
 
-## Architecture
+## Supabase Assumptions
 
-Same seam pattern as the voice-recording app: a pluggable `TaskSource`
-(`src/connectors/types.ts`) so the real backend can be swapped in without
-touching the UI or API routes.
+The app reads comparison/audio rows from `NEXT_PUBLIC_COMPARISONS_TABLE`,
+currently `rlhf_humanness_comparisons`, and writes completed ratings to
+`pref_ratings`. Your current `pref_ratings` table is the output table, not the
+queue table.
 
-```ts
-interface TaskSource {
-  getQueueForRater(rater, batchSize): Promise<Datapoint[]>;
-  submitAnnotation(input): Promise<void>;
-  listCompletedExports(): Promise<DatapointExport[]>;
-  getCompletedExport(datapointId): Promise<DatapointExport | null>;
-}
+Create the queue table by reviewing and running:
+
+```sql
+supabase-rating-migration.sql
 ```
 
-The "3 distinct raters, no repeats" queue logic, annotation storage, batching,
-and export all live in `LocalTaskSource` (`src/connectors/local-task-source.ts`)
-— it just takes a list of `Datapoint`s and doesn't care where they came from.
-`DemoTaskSource` feeds it 6 placeholder rows; `DriveTaskSource`
-(`src/connectors/drive-task-source.ts`) feeds it the real 50-row set after
-resolving Drive file IDs. A future S3 connector could reuse the same engine
-too, if the real data ends up living in Postgres/Supabase like the recording
-app rather than needing its own bespoke storage.
+The queue table uses:
 
-### Next: wiring up the real S3 bucket
+- `datapoint_id`: stable comparison id
+- `audio_a_key`: R2 object key or filename for option A
+- `audio_b_key`: R2 object key or filename for option B
+- `audio_a_id`: optional hidden A identifier
+- `audio_b_id`: optional hidden B identifier
+- `dataset`: defaults to `render_jul9_diverse_mix_2`
+- `batch`: optional import/run label
+- `is_active`: controls whether the comparison appears in the queue
+- `metadata`: optional JSON for internal notes
 
-Once the client sends bucket access, add `src/connectors/s3-task-source.ts`
-implementing the same `TaskSource` interface:
+Completed ratings are written as:
 
-- `getQueueForRater` — list subfolders in the bucket, parse out
-  context/optionA/optionB file URLs, filter to ones this rater hasn't rated
-  and that have <3 annotations recorded so far (annotations themselves
-  probably still live in Postgres/Supabase, same as the recording app, even
-  though the source clips and final export live in S3).
-- `submitAnnotation` — write to that annotations table/store.
-- `listCompletedExports` / `getCompletedExport` — once a datapoint hits 3
-  annotations, write the JSON export back into its S3 subfolder.
+- `datapoint_id`: comparison id shown to the rater
+- `rater`: annotator id
+- `naturalness`: selected 1-7 humanness score
+- `pronunciation_a`: `0` placeholder
+- `pronunciation_b`: `0` placeholder
+- `oddity`: `human_likeness_1_7_v1` plus hidden A/B ids
+- `submitted_at`: submission timestamp
 
-Then set `RATING_TASK_SOURCE=s3` and whatever bucket/credential env vars that
-connector needs. Nothing else changes — same routes, same front end.
+Rows can expose paired A/B audio using any of these fields:
 
-## API
+- A direct URL fields: `audio_a_url`, `a_audio_url`, `option_1_url`,
+  `option1_url`, `clip_a_url`, `response_a_url`
+- B direct URL fields: `audio_b_url`, `b_audio_url`, `option_2_url`,
+  `option2_url`, `clip_b_url`, `response_b_url`
+- A object fields: `audio_a_key`, `audio_a_path`, `a_audio_key`,
+  `a_audio_path`, `option_1_key`, `option1_key`, `clip_a_key`,
+  `response_a_key`, `audio_a_filename`
+- B object fields: `audio_b_key`, `audio_b_path`, `b_audio_key`,
+  `b_audio_path`, `option_2_key`, `option2_key`, `clip_b_key`,
+  `response_b_key`, `audio_b_filename`
 
-- `GET  /api/queue?rater=…` — a rater's queue of datapoints still needing one of their 3 annotations
-- `POST /api/rate` — `{ datapointId, rater, naturalness, pronunciationA, pronunciationB, oddity }`
-- `GET  /api/export` — all datapoints with 3 annotations, in delivery shape
-- `GET  /api/export/:id` — one datapoint's export, or 404 if not yet complete
+As a fallback, single-recording rows can expose audio using:
 
-## Layout
+- direct URL fields: `audio_url`, `public_url`, `r2_url`, `url`, `signed_url`,
+  `storage_url`
+- object/path fields: `file_path`, `path`, `object_key`, `r2_key`, `key`,
+  `filename`, `file_name`, `name`
 
+Review `supabase-rating-migration.sql` before applying it. It creates the queue
+table and adds a unique index to prevent one rater from submitting the same
+datapoint twice.
+
+## Run Locally
+
+```bash
+pnpm install
+pnpm run dev
 ```
-src/
-  server.ts               standalone Bun entry (serves at /)
-  app.ts                  Hono app + REST API + static serving
-  connectors/
-    local-task-source.ts  shared engine: queue assignment, annotations, export
-    demo-task-source.ts   6 placeholder rows on top of local-task-source
-    drive-task-source.ts  real 50-row set on top of local-task-source
-    drive-auth.ts          service-account auth + Shared Drive read/list/stream
-    real-data.ts           generated: client CSV text + Drive filenames per row
-  public/index.html       the rating UI (single page)
-  public/export.html      per-batch completed-JSON download page
-  public/demo-audio/      placeholder tone clips (demo mode only)
-data/                     on-disk annotation store (gitignored)
+
+Open the local URL shown in the terminal. Add `?annotator=melissa` or set the
+annotator field in the page.
+
+## Seed Comparisons
+
+Generate seed SQL from the downloaded dataset metadata:
+
+```bash
+node scripts/generate-humanness-seed.mjs /path/to/render_jul9_diverse_mix_2/metadata.json
 ```
+
+This writes a full SQL file and smaller chunk files under `outputs/`. Run either
+the full file or each chunk in Supabase SQL Editor after the schema migration.
+
+## Deploy To Render
+
+This app can deploy as a Render web service. The included `render.yaml` uses:
+
+```bash
+corepack enable && pnpm install --frozen-lockfile && pnpm run build
+pnpm run start
+```
+
+Set these environment variables in Render:
+
+```bash
+NEXT_PUBLIC_SUPABASE_URL
+NEXT_PUBLIC_SUPABASE_ANON_KEY
+NEXT_PUBLIC_COMPARISONS_TABLE=rlhf_humanness_comparisons
+NEXT_PUBLIC_R2_PUBLIC_BASE_URL=
+NEXT_PUBLIC_DATASET_PREFIX=render_jul9_diverse_mix_2
+R2_ENDPOINT
+R2_BUCKET=opsarmy
+R2_PREFIX=render_jul9_diverse_mix_2
+R2_ACCESS_KEY_ID
+R2_SECRET_ACCESS_KEY
+```
+
+Keep R2 variables server-only. Only `NEXT_PUBLIC_*` variables are exposed to the
+browser.
+
+If you deploy through the Render dashboard instead of the blueprint, create a
+Node web service with:
+
+- Build command: `corepack enable && pnpm install --frozen-lockfile && pnpm run build`
+- Start command: `pnpm run start`
+- Node version: `22.19.0` or newer

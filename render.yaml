@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: opsarmy-humanness-rating
+    runtime: node
+    plan: starter
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm run build
+    startCommand: pnpm run start
+    envVars:
+      - key: NODE_VERSION
+        value: 22.19.0
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_ANON_KEY
+        sync: false
+      - key: NEXT_PUBLIC_COMPARISONS_TABLE
+        value: rlhf_humanness_comparisons
+      - key: NEXT_PUBLIC_R2_PUBLIC_BASE_URL
+        value: ""
+      - key: NEXT_PUBLIC_DATASET_PREFIX
+        value: render_jul9_diverse_mix_2
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_BUCKET
+        value: opsarmy
+      - key: R2_PREFIX
+        value: render_jul9_diverse_mix_2
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
