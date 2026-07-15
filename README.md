@@ -112,6 +112,18 @@ Export that result as CSV from Supabase and import it into Google Sheets. The
 view includes rater, clock-in/out time, duration minutes, ratings completed
 during the session, and ratings per hour.
 
+## Admin Dashboard
+
+Run `supabase-admin-dashboard.sql` in Supabase after the rating and time-tracking
+SQL files. It creates read-only summary views for the admin page:
+
+- `/admin`
+- `rlhf_humanness_admin_summary`
+- `rlhf_humanness_rater_summary`
+
+The dashboard shows total time logged, completed conversations, remaining
+conversations, total submissions, active clock sessions, and per-rater progress.
+
 ## Run Locally
 
 ```bash
