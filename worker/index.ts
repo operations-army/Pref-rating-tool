@@ -48,8 +48,8 @@ async function hmac(key: ArrayBuffer | Uint8Array, value: string) {
   return crypto.subtle.sign("HMAC", cryptoKey, encoder.encode(value));
 }
 
-function envValue(env: Env, key: keyof Env) {
-  const value = env[key];
+function envValue(env: Partial<Env> | undefined, key: keyof Env) {
+  const value = env?.[key];
   if (typeof value === "string" && value.trim()) return value.trim();
   const processValue = typeof process !== "undefined" ? process.env[key] : undefined;
   return processValue?.trim() || "";
@@ -62,7 +62,7 @@ function normalizeObjectKey(key: string, prefix: string) {
   return `${cleanPrefix}/${cleanKey}`;
 }
 
-async function createSignedR2Url(request: Request, env: Env) {
+async function createR2AudioResponse(request: Request, env?: Env) {
   const requestUrl = new URL(request.url);
   const rawKey = requestUrl.searchParams.get("key");
   if (!rawKey) {
@@ -82,35 +82,25 @@ async function createSignedR2Url(request: Request, env: Env) {
   const objectKey = normalizeObjectKey(rawKey, prefix);
   const endpointUrl = new URL(endpoint);
   const path = `/${bucket}/${objectKey.split("/").map(encodeURIComponent).join("/")}`;
-  const signedUrl = new URL(`${endpointUrl.origin}${path}`);
+  const objectUrl = new URL(`${endpointUrl.origin}${path}`);
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const dateStamp = amzDate.slice(0, 8);
   const region = "auto";
   const service = "s3";
   const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
-  const expires = "900";
-
-  signedUrl.searchParams.set("X-Amz-Algorithm", "AWS4-HMAC-SHA256");
-  signedUrl.searchParams.set(
-    "X-Amz-Credential",
-    `${accessKeyId}/${credentialScope}`,
-  );
-  signedUrl.searchParams.set("X-Amz-Date", amzDate);
-  signedUrl.searchParams.set("X-Amz-Expires", expires);
-  signedUrl.searchParams.set("X-Amz-SignedHeaders", "host");
-
-  const canonicalQuery = [...signedUrl.searchParams.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
-    .join("&");
-  const canonicalHeaders = `host:${endpointUrl.host}\n`;
-  const signedHeaders = "host";
   const payloadHash = "UNSIGNED-PAYLOAD";
+  const canonicalHeaders = [
+    `host:${endpointUrl.host}`,
+    `x-amz-content-sha256:${payloadHash}`,
+    `x-amz-date:${amzDate}`,
+    "",
+  ].join("\n");
+  const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
   const canonicalRequest = [
     "GET",
     path,
-    canonicalQuery,
+    "",
     canonicalHeaders,
     signedHeaders,
     payloadHash,
@@ -128,10 +118,56 @@ async function createSignedR2Url(request: Request, env: Env) {
   const serviceKey = await hmac(regionKey, service);
   const signingKey = await hmac(serviceKey, "aws4_request");
   const signature = toHex(await hmac(signingKey, stringToSign));
+  const authorization = [
+    "AWS4-HMAC-SHA256",
+    `Credential=${accessKeyId}/${credentialScope}`,
+    `SignedHeaders=${signedHeaders}`,
+    `Signature=${signature}`,
+  ].join(", ");
 
-  signedUrl.searchParams.set("X-Amz-Signature", signature);
+  const headers = new Headers({
+    Authorization: authorization,
+    "x-amz-content-sha256": payloadHash,
+    "x-amz-date": amzDate,
+  });
+  const range = request.headers.get("range");
+  if (range) headers.set("range", range);
 
-  return Response.redirect(signedUrl.toString(), 302);
+  const upstream = await fetch(objectUrl, { headers });
+  if (!upstream.ok) {
+    const message = await upstream.text();
+    return Response.json(
+      {
+        error: "Unable to load audio from R2.",
+        objectKey,
+        status: upstream.status,
+        details: message.slice(0, 1000),
+      },
+      { status: upstream.status },
+    );
+  }
+
+  const responseHeaders = new Headers();
+  for (const header of [
+    "content-type",
+    "content-length",
+    "content-range",
+    "accept-ranges",
+    "etag",
+    "last-modified",
+  ]) {
+    const value = upstream.headers.get(header);
+    if (value) responseHeaders.set(header, value);
+  }
+  if (!responseHeaders.has("content-type")) {
+    responseHeaders.set("content-type", "audio/wav");
+  }
+  responseHeaders.set("cache-control", "private, max-age=300");
+
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: responseHeaders,
+  });
 }
 
 // Image security config. SVG sources with .svg extension auto-skip the
@@ -145,7 +181,17 @@ const worker = {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/audio-url") {
-      return createSignedR2Url(request, env);
+      try {
+        return await createR2AudioResponse(request, env);
+      } catch (error) {
+        return Response.json(
+          {
+            error: "Audio endpoint crashed.",
+            message: error instanceof Error ? error.message : String(error),
+          },
+          { status: 500 },
+        );
+      }
     }
 
     if (url.pathname === "/_vinext/image") {
