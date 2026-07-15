@@ -122,8 +122,8 @@ the full file or each chunk in Supabase SQL Editor after the schema migration.
 This app can deploy as a Render web service. The included `render.yaml` uses:
 
 ```bash
-corepack enable && pnpm install --frozen-lockfile && pnpm run build
-pnpm run start
+corepack pnpm install --frozen-lockfile && corepack pnpm run build
+corepack pnpm run start
 ```
 
 Set these environment variables in Render:
@@ -147,6 +147,6 @@ browser.
 If you deploy through the Render dashboard instead of the blueprint, create a
 Node web service with:
 
-- Build command: `corepack enable && pnpm install --frozen-lockfile && pnpm run build`
-- Start command: `pnpm run start`
-- Node version: `22.19.0` or newer
+- Build command: `corepack pnpm install --frozen-lockfile && corepack pnpm run build`
+- Start command: `corepack pnpm run start`
+- Node version: `22.19.0`

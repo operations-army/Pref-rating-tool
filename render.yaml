@@ -3,8 +3,8 @@ services:
     name: opsarmy-humanness-rating
     runtime: node
     plan: starter
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm run build
-    startCommand: pnpm run start
+    buildCommand: corepack pnpm install --frozen-lockfile && corepack pnpm run build
+    startCommand: corepack pnpm run start
     envVars:
       - key: NODE_VERSION
         value: 22.19.0
