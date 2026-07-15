@@ -726,7 +726,7 @@ function AudioCard({
           onPlayed();
         }}
         onEnded={onPlayed}
-        onError={(event) => {
+        onError={async (event) => {
           event.preventDefault();
           event.stopPropagation();
           const media = event.currentTarget;
@@ -739,7 +739,21 @@ function AudioCard({
                 : code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
                   ? "Audio source is unavailable or unsupported."
                   : "Audio failed to load.";
-          setAudioError(`${detail} (${src})`);
+          try {
+            const response = await fetch(src, { headers: { Accept: "application/json,text/plain,*/*" } });
+            const contentType = response.headers.get("content-type") || "unknown content type";
+            const text = await response.text();
+            const trimmed = text.trim().slice(0, 600);
+            setAudioError(
+              `${detail} (${response.status} ${response.statusText}, ${contentType}) ${trimmed || src}`,
+            );
+          } catch (error) {
+            setAudioError(
+              `${detail} (${src}) ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
         }}
       />
       {audioError && <p className="audio-error">{audioError}</p>}

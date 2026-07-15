@@ -49,10 +49,11 @@ async function hmac(key: ArrayBuffer | Uint8Array, value: string) {
 }
 
 function envValue(env: Partial<Env> | undefined, key: keyof Env) {
+  const processValue = typeof process !== "undefined" ? process.env[key] : undefined;
+  if (processValue?.trim()) return processValue.trim();
   const value = env?.[key];
   if (typeof value === "string" && value.trim()) return value.trim();
-  const processValue = typeof process !== "undefined" ? process.env[key] : undefined;
-  return processValue?.trim() || "";
+  return "";
 }
 
 function normalizeObjectKey(key: string, prefix: string) {
