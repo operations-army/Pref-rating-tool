@@ -17,6 +17,12 @@ type Comparison = {
 
 type LoadState = "loading" | "ready" | "empty" | "error";
 
+type TimeSession = {
+  id: number;
+  clock_in_at: string;
+  ratings_completed_at_clock_in: number;
+};
+
 const scale = [
   "A much more human",
   "A more human",
@@ -323,6 +329,14 @@ function createPrefRatingPayload({
   };
 }
 
+function formatElapsed(totalSeconds: number) {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours) return `${hours}h ${String(minutes).padStart(2, "0")}m`;
+  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+}
+
 export default function Home() {
   const [annotator, setAnnotator] = useState("");
   const [draftAnnotator, setDraftAnnotator] = useState("");
@@ -337,6 +351,10 @@ export default function Home() {
   const [state, setState] = useState<LoadState>("loading");
   const [message, setMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [timeSession, setTimeSession] = useState<TimeSession | null>(null);
+  const [timeMessage, setTimeMessage] = useState("");
+  const [isClockSaving, setIsClockSaving] = useState(false);
+  const [now, setNow] = useState(Date.now());
   const startedAt = useRef(Date.now());
 
   const current = comparisons[currentIndex];
@@ -346,6 +364,10 @@ export default function Home() {
     () => comparisons.filter((item) => !ratedIds.has(item.id)).length,
     [comparisons, ratedIds],
   );
+  const ratedCount = Math.max(comparisons.length - unratedTotal, 0);
+  const elapsedSeconds = timeSession
+    ? Math.max(0, Math.floor((now - new Date(timeSession.clock_in_at).getTime()) / 1000))
+    : 0;
 
   const resetComparison = useCallback(() => {
     setRating(null);
@@ -383,6 +405,11 @@ export default function Home() {
     const initial = getInitialAnnotator();
     setAnnotator(initial);
     setDraftAnnotator(initial);
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -450,6 +477,40 @@ export default function Home() {
   }, [annotator, configured, moveToNextUnrated, resetComparison]);
 
   useEffect(() => {
+    let cancelled = false;
+
+    async function loadOpenTimeSession() {
+      setTimeSession(null);
+      setTimeMessage("");
+      if (!configured || !annotator.trim()) return;
+
+      try {
+        const rows = await supabaseFetch(
+          `rlhf_humanness_time_sessions?select=id,clock_in_at,ratings_completed_at_clock_in&rater=eq.${encodeURIComponent(
+            annotator.trim(),
+          )}&clock_out_at=is.null&order=clock_in_at.desc&limit=1`,
+        );
+        if (cancelled) return;
+        const [openSession] = (rows as TimeSession[]) || [];
+        setTimeSession(openSession || null);
+      } catch (error) {
+        if (cancelled) return;
+        setTimeMessage(
+          error instanceof Error
+            ? `Time tracking unavailable: ${error.message}`
+            : "Time tracking unavailable.",
+        );
+      }
+    }
+
+    loadOpenTimeSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [annotator, configured]);
+
+  useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.target instanceof HTMLInputElement) return;
       const value = Number(event.key);
@@ -469,6 +530,55 @@ export default function Home() {
     const trimmed = draftAnnotator.trim();
     setAnnotator(trimmed);
     window.localStorage.setItem("opsarmy_humanness_annotator", trimmed);
+  }
+
+  async function clockIn() {
+    if (!annotator.trim()) {
+      setTimeMessage("Enter an annotator ID before clocking in.");
+      return;
+    }
+    setIsClockSaving(true);
+    setTimeMessage("");
+
+    try {
+      const [row] = (await supabaseFetch("rlhf_humanness_time_sessions", {
+        method: "POST",
+        body: JSON.stringify({
+          rater: annotator.trim(),
+          clock_in_at: new Date().toISOString(),
+          ratings_completed_at_clock_in: ratedCount,
+        }),
+      })) as TimeSession[];
+      setTimeSession(row);
+      setNow(Date.now());
+      setTimeMessage("Clocked in.");
+    } catch (error) {
+      setTimeMessage(error instanceof Error ? error.message : "Unable to clock in.");
+    } finally {
+      setIsClockSaving(false);
+    }
+  }
+
+  async function clockOut() {
+    if (!timeSession) return;
+    setIsClockSaving(true);
+    setTimeMessage("");
+
+    try {
+      await supabaseFetch(`rlhf_humanness_time_sessions?id=eq.${timeSession.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          clock_out_at: new Date().toISOString(),
+          ratings_completed_at_clock_out: ratedCount,
+        }),
+      });
+      setTimeSession(null);
+      setTimeMessage("Clocked out.");
+    } catch (error) {
+      setTimeMessage(error instanceof Error ? error.message : "Unable to clock out.");
+    } finally {
+      setIsClockSaving(false);
+    }
   }
 
   async function submitRating() {
@@ -550,6 +660,16 @@ export default function Home() {
             </form>
           </div>
 
+          <TimeClock
+            active={Boolean(timeSession)}
+            elapsed={formatElapsed(elapsedSeconds)}
+            isSaving={isClockSaving}
+            message={timeMessage}
+            onClockIn={clockIn}
+            onClockOut={clockOut}
+            ratingsCompleted={ratedCount}
+          />
+
           <div className="rounded-md border-l-4 border-blue-500 bg-[#162033] px-4 py-3 text-sm leading-6 text-slate-200">
             <strong className="text-blue-300">Rank human-likeness only:</strong> ignore
             transcript content and hidden source details. Submit is enabled after both clips
@@ -566,7 +686,7 @@ export default function Home() {
               ? `Comparison ${currentIndex + 1} of ${comparisons.length}`
               : `${comparisons.length} comparisons`}
           </span>
-          <span>{Math.max(comparisons.length - unratedTotal, 0)} rated</span>
+          <span>{ratedCount} rated</span>
         </section>
 
         {state === "loading" && <Panel title="Loading queue" text="Finding the next unrated comparison." />}
@@ -694,6 +814,45 @@ export default function Home() {
         )}
       </section>
     </main>
+  );
+}
+
+function TimeClock({
+  active,
+  elapsed,
+  isSaving,
+  message,
+  onClockIn,
+  onClockOut,
+  ratingsCompleted,
+}: {
+  active: boolean;
+  elapsed: string;
+  isSaving: boolean;
+  message: string;
+  onClockIn: () => void;
+  onClockOut: () => void;
+  ratingsCompleted: number;
+}) {
+  return (
+    <section className="time-clock" aria-label="Time tracking">
+      <div>
+        <p className="time-clock__label">Time tracking</p>
+        <p className="time-clock__status">
+          {active ? `Clocked in for ${elapsed}` : "Not clocked in"}
+        </p>
+        <p className="time-clock__meta">{ratingsCompleted} ratings completed</p>
+        {message && <p className="time-clock__message">{message}</p>}
+      </div>
+      <button
+        className={active ? "secondary-button" : "primary-button"}
+        type="button"
+        disabled={isSaving}
+        onClick={active ? onClockOut : onClockIn}
+      >
+        {isSaving ? "Saving..." : active ? "Clock out" : "Clock in"}
+      </button>
+    </section>
   );
 }
 

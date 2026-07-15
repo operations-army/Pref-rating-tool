@@ -96,6 +96,22 @@ Review `supabase-rating-migration.sql` before applying it. It creates the queue
 table and adds a unique index to prevent one rater from submitting the same
 datapoint twice.
 
+## Time Tracking
+
+Run `supabase-time-tracking.sql` in Supabase before using the Clock In / Clock
+Out controls. It creates `rlhf_humanness_time_sessions` and a Google
+Sheets-ready export view:
+
+```sql
+select *
+from public.rlhf_humanness_time_sessions_export
+order by clock_in_at desc;
+```
+
+Export that result as CSV from Supabase and import it into Google Sheets. The
+view includes rater, clock-in/out time, duration minutes, ratings completed
+during the session, and ratings per hour.
+
 ## Run Locally
 
 ```bash

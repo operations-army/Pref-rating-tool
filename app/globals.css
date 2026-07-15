@@ -98,6 +98,51 @@ audio {
   color: #cbd5e1;
 }
 
+.time-clock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border: 1px solid #293241;
+  border-radius: 8px;
+  background: #141a24;
+  padding: 0.9rem 1rem;
+}
+
+.time-clock__label,
+.time-clock__status,
+.time-clock__meta,
+.time-clock__message {
+  margin: 0;
+}
+
+.time-clock__label {
+  color: #60a5fa;
+  font-family: var(--font-geist-mono);
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.time-clock__status {
+  margin-top: 0.25rem;
+  color: #f8fafc;
+  font-weight: 800;
+}
+
+.time-clock__meta {
+  margin-top: 0.2rem;
+  color: #9aa4b5;
+  font-size: 0.82rem;
+}
+
+.time-clock__message {
+  margin-top: 0.35rem;
+  color: #fbbf24;
+  font-size: 0.8rem;
+}
+
 .status-row {
   display: flex;
   flex-wrap: wrap;
@@ -419,6 +464,11 @@ audio {
   .scale-options,
   .both-bad-panel {
     grid-template-columns: 1fr;
+  }
+
+  .time-clock {
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .scale-options label {
