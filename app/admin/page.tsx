@@ -31,6 +31,7 @@ type RaterSummary = {
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const defaultReviewsPerConversation = 4;
 
 async function supabaseFetch(path: string) {
   if (!supabaseUrl || !supabaseKey) {
@@ -103,6 +104,18 @@ export default function AdminDashboard() {
     loadDashboard();
   }, [loadDashboard]);
 
+  const targetReviews =
+    summary?.target_reviews_per_comparison || defaultReviewsPerConversation;
+  const totalRequiredReviews =
+    summary?.total_required_reviews || (summary?.total_comparisons || 0) * targetReviews;
+  const submittedReviews = summary?.total_rating_submissions || 0;
+  const reviewsLeft =
+    summary?.review_units_left ?? Math.max(totalRequiredReviews - submittedReviews, 0);
+  const fullyReviewedConversations = summary?.fully_reviewed_conversations || 0;
+  const conversationsStillNeedingReviews =
+    summary?.conversations_left_to_fully_review ??
+    Math.max((summary?.total_comparisons || 0) - fullyReviewedConversations, 0);
+
   return (
     <main className="admin-page">
       <section className="admin-shell">
@@ -111,8 +124,8 @@ export default function AdminDashboard() {
             <p className="admin-eyebrow">OpsArmy Humanness Rating</p>
             <h1>Admin dashboard</h1>
             <p>
-              Track total logged time, completed rating submissions, and remaining
-              review units.
+              Track total logged time, completed review submissions, and remaining
+              work.
             </p>
           </div>
           <div className="admin-actions">
@@ -145,19 +158,19 @@ export default function AdminDashboard() {
                 detail={`${formatNumber(summary.total_minutes_logged)} minutes, ${formatNumber(summary.active_clock_sessions)} active sessions`}
               />
               <StatCard
-                label="Conversations completed"
-                value={formatNumber(summary.fully_reviewed_conversations)}
-                detail={`${formatNumber(summary.total_comparisons)} total conversations need ${formatNumber(summary.target_reviews_per_comparison)} reviews each`}
+                label="Conversations fully reviewed"
+                value={formatNumber(fullyReviewedConversations)}
+                detail={`${formatNumber(fullyReviewedConversations)} of ${formatNumber(summary.total_comparisons)} conversations have all ${formatNumber(targetReviews)} reviews`}
               />
               <StatCard
-                label="Review units left"
-                value={formatNumber(summary.review_units_left)}
-                detail={`${formatNumber(summary.total_rating_submissions)} of ${formatNumber(summary.total_required_reviews)} reviews submitted`}
+                label="Individual reviews left"
+                value={formatNumber(reviewsLeft)}
+                detail={`${formatNumber(submittedReviews)} of ${formatNumber(totalRequiredReviews)} review submissions completed`}
               />
               <StatCard
                 label="Ratings / hour"
                 value={formatNumber(summary.ratings_per_hour)}
-                detail={`${formatNumber(summary.conversations_left_to_fully_review)} conversations still need reviews`}
+                detail={`${formatNumber(conversationsStillNeedingReviews)} conversations still need at least one more review`}
               />
             </section>
 
@@ -173,7 +186,7 @@ export default function AdminDashboard() {
                       <th>Rater</th>
                       <th>Status</th>
                       <th>Ratings</th>
-                      <th>Unique conversations</th>
+                      <th>Conversations touched</th>
                       <th>Hours</th>
                       <th>Ratings/hr</th>
                       <th>Last rating</th>
