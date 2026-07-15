@@ -121,8 +121,9 @@ SQL files. It creates read-only summary views for the admin page:
 - `rlhf_humanness_admin_summary`
 - `rlhf_humanness_rater_summary`
 
-The dashboard shows total time logged, completed conversations, remaining
-conversations, total submissions, active clock sessions, and per-rater progress.
+The dashboard assumes each conversation needs 4 independent reviews. It shows
+total time logged, fully reviewed conversations, remaining review units, total
+submissions, active clock sessions, and per-rater progress.
 
 ## Run Locally
 

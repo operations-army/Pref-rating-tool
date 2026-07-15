@@ -3,17 +3,34 @@
 
 create or replace view public.rlhf_humanness_admin_summary as
 with
+  settings as (
+    select 4::integer as target_reviews_per_comparison
+  ),
   comparisons as (
     select count(*)::integer as total_comparisons
     from public.rlhf_humanness_comparisons
     where is_active = true
   ),
-  ratings as (
+  rating_counts_by_conversation as (
     select
-      count(*)::integer as total_rating_submissions,
-      count(distinct datapoint_id)::integer as unique_conversations_rated
+      datapoint_id,
+      count(*)::integer as review_count
     from public.pref_ratings
     where oddity like '%human_likeness_1_7_v1%'
+    group by datapoint_id
+  ),
+  ratings as (
+    select
+      coalesce(sum(review_count), 0)::integer as total_rating_submissions,
+      count(*) filter (where review_count > 0)::integer as unique_conversations_rated,
+      count(*) filter (
+        where review_count >= (select target_reviews_per_comparison from settings)
+      )::integer as fully_reviewed_conversations,
+      count(*) filter (
+        where review_count > 0
+          and review_count < (select target_reviews_per_comparison from settings)
+      )::integer as partially_reviewed_conversations
+    from rating_counts_by_conversation
   ),
   time_sessions as (
     select
@@ -26,21 +43,32 @@ with
   )
 select
   comparisons.total_comparisons,
-  ratings.unique_conversations_rated,
-  ratings.total_rating_submissions,
+  settings.target_reviews_per_comparison,
+  (comparisons.total_comparisons * settings.target_reviews_per_comparison)::integer
+    as total_required_reviews,
+  coalesce(ratings.unique_conversations_rated, 0)::integer as unique_conversations_rated,
+  coalesce(ratings.fully_reviewed_conversations, 0)::integer as fully_reviewed_conversations,
+  coalesce(ratings.partially_reviewed_conversations, 0)::integer as partially_reviewed_conversations,
+  coalesce(ratings.total_rating_submissions, 0)::integer as total_rating_submissions,
   greatest(
-    comparisons.total_comparisons - ratings.unique_conversations_rated,
+    (comparisons.total_comparisons * settings.target_reviews_per_comparison)
+      - coalesce(ratings.total_rating_submissions, 0),
     0
-  )::integer as conversations_left,
+  )::integer as review_units_left,
+  greatest(
+    comparisons.total_comparisons - coalesce(ratings.fully_reviewed_conversations, 0),
+    0
+  )::integer as conversations_left_to_fully_review,
   round(time_sessions.total_minutes_logged, 2)::numeric as total_minutes_logged,
   round(time_sessions.total_minutes_logged / 60.0, 2)::numeric as total_hours_logged,
   time_sessions.active_clock_sessions,
   case
     when time_sessions.total_minutes_logged > 0 then
-      round(ratings.total_rating_submissions::numeric / (time_sessions.total_minutes_logged / 60.0), 2)
+      round(coalesce(ratings.total_rating_submissions, 0)::numeric / (time_sessions.total_minutes_logged / 60.0), 2)
     else 0
   end as ratings_per_hour
-from comparisons
+from settings
+cross join comparisons
 cross join ratings
 cross join time_sessions;
 

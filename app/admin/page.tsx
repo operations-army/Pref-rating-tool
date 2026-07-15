@@ -4,9 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 
 type Summary = {
   total_comparisons: number;
+  target_reviews_per_comparison: number;
+  total_required_reviews: number;
   unique_conversations_rated: number;
+  fully_reviewed_conversations: number;
+  partially_reviewed_conversations: number;
   total_rating_submissions: number;
-  conversations_left: number;
+  review_units_left: number;
+  conversations_left_to_fully_review: number;
   total_minutes_logged: number;
   total_hours_logged: number;
   active_clock_sessions: number;
@@ -107,7 +112,7 @@ export default function AdminDashboard() {
             <h1>Admin dashboard</h1>
             <p>
               Track total logged time, completed rating submissions, and remaining
-              conversations.
+              review units.
             </p>
           </div>
           <div className="admin-actions">
@@ -137,22 +142,22 @@ export default function AdminDashboard() {
               <StatCard
                 label="Time logged"
                 value={`${formatNumber(summary.total_hours_logged)} hrs`}
-                detail={`${formatNumber(summary.total_minutes_logged)} minutes`}
+                detail={`${formatNumber(summary.total_minutes_logged)} minutes, ${formatNumber(summary.active_clock_sessions)} active sessions`}
               />
               <StatCard
                 label="Conversations completed"
-                value={formatNumber(summary.unique_conversations_rated)}
-                detail={`${formatNumber(summary.total_rating_submissions)} total submissions`}
+                value={formatNumber(summary.fully_reviewed_conversations)}
+                detail={`${formatNumber(summary.total_comparisons)} total conversations need ${formatNumber(summary.target_reviews_per_comparison)} reviews each`}
               />
               <StatCard
-                label="Left to go"
-                value={formatNumber(summary.conversations_left)}
-                detail={`${formatNumber(summary.total_comparisons)} total conversations`}
+                label="Review units left"
+                value={formatNumber(summary.review_units_left)}
+                detail={`${formatNumber(summary.total_rating_submissions)} of ${formatNumber(summary.total_required_reviews)} reviews submitted`}
               />
               <StatCard
                 label="Ratings / hour"
                 value={formatNumber(summary.ratings_per_hour)}
-                detail={`${formatNumber(summary.active_clock_sessions)} active clock sessions`}
+                detail={`${formatNumber(summary.conversations_left_to_fully_review)} conversations still need reviews`}
               />
             </section>
 

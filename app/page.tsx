@@ -65,6 +65,7 @@ const comparisonsTable = process.env.NEXT_PUBLIC_COMPARISONS_TABLE || "voice_rec
 const r2BaseUrl = process.env.NEXT_PUBLIC_R2_PUBLIC_BASE_URL?.replace(/\/$/, "");
 const datasetPrefix =
   process.env.NEXT_PUBLIC_DATASET_PREFIX ?? "render_jul9_diverse_mix_2";
+const targetReviewsPerComparison = 4;
 
 function getText(row: VoiceRecording, keys: string[]) {
   for (const key of keys) {
@@ -342,6 +343,7 @@ export default function Home() {
   const [draftAnnotator, setDraftAnnotator] = useState("");
   const [comparisons, setComparisons] = useState<Comparison[]>([]);
   const [ratedIds, setRatedIds] = useState<Set<string>>(new Set());
+  const [personalRatingCount, setPersonalRatingCount] = useState(0);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [rating, setRating] = useState<number | null>(null);
   const [heardA, setHeardA] = useState(false);
@@ -364,7 +366,7 @@ export default function Home() {
     () => comparisons.filter((item) => !ratedIds.has(item.id)).length,
     [comparisons, ratedIds],
   );
-  const ratedCount = Math.max(comparisons.length - unratedTotal, 0);
+  const ratedCount = personalRatingCount;
   const elapsedSeconds = timeSession
     ? Math.max(0, Math.floor((now - new Date(timeSession.clock_in_at).getTime()) / 1000))
     : 0;
@@ -424,13 +426,14 @@ export default function Home() {
           if (cancelled) return;
           setComparisons(sampleComparisons);
           setRatedIds(new Set());
+          setPersonalRatingCount(0);
           setCurrentIndex(0);
           setState("ready");
           resetComparison();
           return;
         }
 
-        const [recordings, existingRatings] = await Promise.all([
+        const [recordings, existingRatings, allRatings] = await Promise.all([
           supabaseFetch(
             `${comparisonsTable}?select=*&is_active=eq.true&order=created_at.asc&limit=2000`,
           ),
@@ -438,26 +441,42 @@ export default function Home() {
             ? supabaseFetch(
                 `pref_ratings?select=datapoint_id&rater=eq.${encodeURIComponent(
                   annotator,
-                )}`,
+                )}&oddity=like.*human_likeness_1_7_v1*`,
               )
             : Promise.resolve([]),
+          supabaseFetch(
+            "pref_ratings?select=datapoint_id&oddity=like.*human_likeness_1_7_v1*&limit=10000",
+          ),
         ]);
 
         if (cancelled) return;
 
-        const items = normalizeComparisons(recordings as VoiceRecording[]);
+        const allItems = normalizeComparisons(recordings as VoiceRecording[]);
         const rated = new Set(
           ((existingRatings as Array<{ datapoint_id?: string }>) || [])
             .map((row) => row.datapoint_id)
             .filter(Boolean) as string[],
         );
+        const globalReviewCounts = new Map<string, number>();
+        for (const row of (allRatings as Array<{ datapoint_id?: string }>) || []) {
+          if (!row.datapoint_id) continue;
+          globalReviewCounts.set(
+            row.datapoint_id,
+            (globalReviewCounts.get(row.datapoint_id) || 0) + 1,
+          );
+        }
+        const items = allItems.filter((item) => {
+          if (rated.has(item.id)) return false;
+          return (globalReviewCounts.get(item.id) || 0) < targetReviewsPerComparison;
+        });
 
         setComparisons(items);
-        setRatedIds(rated);
+        setRatedIds(new Set());
+        setPersonalRatingCount(rated.size);
 
         if (!items.length) {
           setState("empty");
-          setMessage("No playable audio comparisons were found.");
+          setMessage("No comparisons are available for this annotator right now.");
           return;
         }
 
@@ -609,12 +628,14 @@ export default function Home() {
 
       const nextRated = new Set(ratedIds).add(current.id);
       setRatedIds(nextRated);
+      setPersonalRatingCount((count) => count + 1);
       moveToNextUnrated(comparisons, nextRated, currentIndex + 1);
     } catch (error) {
       const text = error instanceof Error ? error.message : "Unable to save this rating.";
       if (text.includes("duplicate") || text.includes("23505")) {
         const nextRated = new Set(ratedIds).add(current.id);
         setRatedIds(nextRated);
+        setPersonalRatingCount((count) => count + 1);
         moveToNextUnrated(comparisons, nextRated, currentIndex + 1);
       } else {
         setMessage(text);
@@ -683,10 +704,10 @@ export default function Home() {
           </span>
           <span>
             {state === "ready" && current
-              ? `Comparison ${currentIndex + 1} of ${comparisons.length}`
-              : `${comparisons.length} comparisons`}
+              ? `Available item ${currentIndex + 1} of ${comparisons.length}`
+              : `${comparisons.length} available comparisons`}
           </span>
-          <span>{ratedCount} rated</span>
+          <span>{ratedCount} rated by you</span>
         </section>
 
         {state === "loading" && <Panel title="Loading queue" text="Finding the next unrated comparison." />}
