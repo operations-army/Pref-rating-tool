@@ -67,6 +67,19 @@ const datasetPrefix =
   process.env.NEXT_PUBLIC_DATASET_PREFIX ?? "render_jul15_diverse_mix_2";
 const targetReviewsPerComparison = 4;
 
+function queueIdNumber(id: string) {
+  const match = id.match(/(\d+)$/);
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+}
+
+function sortSharedQueue(items: Comparison[]) {
+  return [...items].sort((a, b) => {
+    const numberDiff = queueIdNumber(a.id) - queueIdNumber(b.id);
+    if (numberDiff) return numberDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
 function getText(row: VoiceRecording, keys: string[]) {
   for (const key of keys) {
     const value = row[key];
@@ -381,18 +394,10 @@ export default function Home() {
   }, []);
 
   const moveToNextUnrated = useCallback(
-    (items: Comparison[], rated: Set<string>, start = 0) => {
-      const next = items.findIndex((item, index) => index >= start && !rated.has(item.id));
+    (items: Comparison[], rated: Set<string>) => {
+      const next = items.findIndex((item) => !rated.has(item.id));
       if (next >= 0) {
         setCurrentIndex(next);
-        setState("ready");
-        resetComparison();
-        return;
-      }
-
-      const wrapped = items.findIndex((item) => !rated.has(item.id));
-      if (wrapped >= 0) {
-        setCurrentIndex(wrapped);
         setState("ready");
         resetComparison();
         return;
@@ -401,6 +406,71 @@ export default function Home() {
       setState("empty");
     },
     [resetComparison],
+  );
+
+  const loadQueue = useCallback(
+    async (ratedOverride?: Set<string>) => {
+      setState("loading");
+      setMessage("");
+
+      if (!configured) {
+        setComparisons(sampleComparisons);
+        setRatedIds(new Set());
+        setPersonalRatingCount(0);
+        setCurrentIndex(0);
+        setState("ready");
+        resetComparison();
+        return;
+      }
+
+      const [recordings, existingRatings, allRatings] = await Promise.all([
+        supabaseFetch(
+          `${comparisonsTable}?select=*&is_active=eq.true&order=created_at.asc&limit=2000`,
+        ),
+        annotator
+          ? supabaseFetch(
+              `pref_ratings?select=datapoint_id&rater=eq.${encodeURIComponent(
+                annotator,
+              )}&oddity=like.*human_likeness_1_7_v1*`,
+            )
+          : Promise.resolve([]),
+        supabaseFetch(
+          "pref_ratings?select=datapoint_id&oddity=like.*human_likeness_1_7_v1*&limit=10000",
+        ),
+      ]);
+
+      const allItems = sortSharedQueue(normalizeComparisons(recordings as VoiceRecording[]));
+      const fetchedRated = new Set(
+        ((existingRatings as Array<{ datapoint_id?: string }>) || [])
+          .map((row) => row.datapoint_id)
+          .filter(Boolean) as string[],
+      );
+      const rated = ratedOverride ?? fetchedRated;
+      const globalReviewCounts = new Map<string, number>();
+      for (const row of (allRatings as Array<{ datapoint_id?: string }>) || []) {
+        if (!row.datapoint_id) continue;
+        globalReviewCounts.set(
+          row.datapoint_id,
+          (globalReviewCounts.get(row.datapoint_id) || 0) + 1,
+        );
+      }
+      const sharedQueue = allItems.filter(
+        (item) => (globalReviewCounts.get(item.id) || 0) < targetReviewsPerComparison,
+      );
+
+      setComparisons(sharedQueue);
+      setRatedIds(rated);
+      setPersonalRatingCount(Math.max(fetchedRated.size, rated.size));
+
+      if (!sharedQueue.length) {
+        setState("empty");
+        setMessage("All available comparisons already have 4 reviews.");
+        return;
+      }
+
+      moveToNextUnrated(sharedQueue, rated);
+    },
+    [annotator, configured, moveToNextUnrated, resetComparison],
   );
 
   useEffect(() => {
@@ -417,70 +487,10 @@ export default function Home() {
   useEffect(() => {
     let cancelled = false;
 
-    async function loadQueue() {
-      setState("loading");
-      setMessage("");
-
+    async function loadInitialQueue() {
       try {
-        if (!configured) {
-          if (cancelled) return;
-          setComparisons(sampleComparisons);
-          setRatedIds(new Set());
-          setPersonalRatingCount(0);
-          setCurrentIndex(0);
-          setState("ready");
-          resetComparison();
-          return;
-        }
-
-        const [recordings, existingRatings, allRatings] = await Promise.all([
-          supabaseFetch(
-            `${comparisonsTable}?select=*&is_active=eq.true&order=created_at.asc&limit=2000`,
-          ),
-          annotator
-            ? supabaseFetch(
-                `pref_ratings?select=datapoint_id&rater=eq.${encodeURIComponent(
-                  annotator,
-                )}&oddity=like.*human_likeness_1_7_v1*`,
-              )
-            : Promise.resolve([]),
-          supabaseFetch(
-            "pref_ratings?select=datapoint_id&oddity=like.*human_likeness_1_7_v1*&limit=10000",
-          ),
-        ]);
-
+        await loadQueue();
         if (cancelled) return;
-
-        const allItems = normalizeComparisons(recordings as VoiceRecording[]);
-        const rated = new Set(
-          ((existingRatings as Array<{ datapoint_id?: string }>) || [])
-            .map((row) => row.datapoint_id)
-            .filter(Boolean) as string[],
-        );
-        const globalReviewCounts = new Map<string, number>();
-        for (const row of (allRatings as Array<{ datapoint_id?: string }>) || []) {
-          if (!row.datapoint_id) continue;
-          globalReviewCounts.set(
-            row.datapoint_id,
-            (globalReviewCounts.get(row.datapoint_id) || 0) + 1,
-          );
-        }
-        const items = allItems.filter((item) => {
-          if (rated.has(item.id)) return false;
-          return (globalReviewCounts.get(item.id) || 0) < targetReviewsPerComparison;
-        });
-
-        setComparisons(items);
-        setRatedIds(new Set());
-        setPersonalRatingCount(rated.size);
-
-        if (!items.length) {
-          setState("empty");
-          setMessage("No comparisons are available for this annotator right now.");
-          return;
-        }
-
-        moveToNextUnrated(items, rated);
       } catch (error) {
         if (cancelled) return;
         setState("error");
@@ -488,12 +498,12 @@ export default function Home() {
       }
     }
 
-    loadQueue();
+    loadInitialQueue();
 
     return () => {
       cancelled = true;
     };
-  }, [annotator, configured, moveToNextUnrated, resetComparison]);
+  }, [loadQueue]);
 
   useEffect(() => {
     let cancelled = false;
@@ -633,14 +643,21 @@ export default function Home() {
       const nextRated = new Set(ratedIds).add(current.id);
       setRatedIds(nextRated);
       setPersonalRatingCount((count) => count + 1);
-      moveToNextUnrated(comparisons, nextRated, currentIndex + 1);
+      if (configured) {
+        await loadQueue(nextRated);
+      } else {
+        moveToNextUnrated(comparisons, nextRated);
+      }
     } catch (error) {
       const text = error instanceof Error ? error.message : "Unable to save this rating.";
       if (text.includes("duplicate") || text.includes("23505")) {
         const nextRated = new Set(ratedIds).add(current.id);
         setRatedIds(nextRated);
-        setPersonalRatingCount((count) => count + 1);
-        moveToNextUnrated(comparisons, nextRated, currentIndex + 1);
+        if (configured) {
+          await loadQueue(nextRated);
+        } else {
+          moveToNextUnrated(comparisons, nextRated);
+        }
       } else {
         setMessage(text);
       }
