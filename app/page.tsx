@@ -64,7 +64,7 @@ const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const comparisonsTable = process.env.NEXT_PUBLIC_COMPARISONS_TABLE || "voice_recordings";
 const r2BaseUrl = process.env.NEXT_PUBLIC_R2_PUBLIC_BASE_URL?.replace(/\/$/, "");
 const datasetPrefix =
-  process.env.NEXT_PUBLIC_DATASET_PREFIX ?? "render_jul9_diverse_mix_2";
+  process.env.NEXT_PUBLIC_DATASET_PREFIX ?? "render_jul15_diverse_mix_2";
 const targetReviewsPerComparison = 4;
 
 function getText(row: VoiceRecording, keys: string[]) {
@@ -606,6 +606,10 @@ export default function Home() {
       setMessage("Enter an annotator ID before submitting.");
       return;
     }
+    if (bothBad && !badReason.trim()) {
+      setMessage("Add a short note explaining why both clips are bad.");
+      return;
+    }
 
     setIsSaving(true);
     setMessage("");
@@ -646,7 +650,13 @@ export default function Home() {
   }
 
   const canSubmit = Boolean(
-    current && (rating || bothBad) && heardA && heardB && annotator.trim() && !isSaving,
+    current &&
+      (rating || bothBad) &&
+      heardA &&
+      heardB &&
+      annotator.trim() &&
+      (!bothBad || badReason.trim()) &&
+      !isSaving,
   );
 
   return (
@@ -793,22 +803,29 @@ export default function Home() {
               </div>
             </fieldset>
 
-            <section className="both-bad-panel">
-              <label className="both-bad-check">
+            <section className="feedback-panel">
+              <div className="both-bad-box">
+                <label className="both-bad-check">
+                  <input
+                    type="checkbox"
+                    checked={bothBad}
+                    onChange={(event) => setBothBad(event.target.checked)}
+                  />
+                  <span>Both bad?</span>
+                </label>
+                <small>Check only if both clips are clearly poor. A note is required.</small>
+              </div>
+              <label className="rationale-field">
+                <span>Short rationale</span>
                 <input
-                  type="checkbox"
-                  checked={bothBad}
-                  onChange={(event) => setBothBad(event.target.checked)}
+                  className="bad-reason-input"
+                  value={badReason}
+                  onChange={(event) => setBadReason(event.target.value)}
+                  placeholder="Ex: better pronunciation, more inflection, better support, both ok"
+                  aria-label="Short rating rationale"
                 />
-                <span>Both bad?</span>
+                <small>Helpful for any rating when there is a quick reason. Fine details are not needed.</small>
               </label>
-              <input
-                className="bad-reason-input"
-                value={badReason}
-                onChange={(event) => setBadReason(event.target.value)}
-                placeholder="Why? (note if bad)"
-                aria-label="Why are both bad?"
-              />
             </section>
 
             {message && <p className="form-message">{message}</p>}
