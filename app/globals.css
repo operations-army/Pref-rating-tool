@@ -455,6 +455,15 @@ audio {
   gap: 1rem;
 }
 
+.reference-audio {
+  display: grid;
+}
+
+.reference-audio .audio-card {
+  border-color: #475569;
+  background: #141a24;
+}
+
 .audio-card {
   display: grid;
   gap: 0.85rem;
@@ -479,14 +488,16 @@ audio {
 
 .clip-label {
   display: inline-grid;
-  width: 2rem;
+  min-width: 2rem;
   height: 2rem;
   place-items: center;
   border-radius: 8px;
   background: #21549f;
   color: #bfdbfe;
   font-family: var(--font-geist-mono);
+  font-size: 0.78rem;
   font-weight: 800;
+  padding: 0 0.55rem;
 }
 
 .heard {

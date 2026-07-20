@@ -4,13 +4,15 @@
 
 create table if not exists public.rlhf_humanness_comparisons (
   datapoint_id text primary key,
+  reference_audio_key text,
+  reference_audio_id text,
   audio_a_key text not null,
   audio_b_key text not null,
   audio_a_id text,
   audio_b_id text,
   reference_text text,
   response_text text,
-  dataset text not null default 'render_jul9_diverse_mix_2',
+  dataset text not null default 'render_jul15_diverse_mix_2',
   batch text,
   is_active boolean not null default true,
   metadata jsonb not null default '{}'::jsonb,
@@ -21,6 +23,8 @@ create index if not exists rlhf_humanness_comparisons_active_created_idx
   on public.rlhf_humanness_comparisons (is_active, created_at);
 
 alter table public.rlhf_humanness_comparisons
+  add column if not exists reference_audio_key text,
+  add column if not exists reference_audio_id text,
   add column if not exists reference_text text,
   add column if not exists response_text text;
 
@@ -51,15 +55,17 @@ create unique index if not exists pref_ratings_one_rating_per_rater_datapoint
 
 -- Queue row shape expected by the app:
 -- datapoint_id = stable comparison id, also written to pref_ratings.datapoint_id
--- audio_a_key  = R2 object key or filename for option A
--- audio_b_key  = R2 object key or filename for option B
--- audio_a_id   = optional hidden identifier stored in pref_ratings.oddity
--- audio_b_id   = optional hidden identifier stored in pref_ratings.oddity
+-- reference_audio_key = optional R2 object key for the reference/context clip
+-- reference_audio_id  = optional hidden reference identifier stored in pref_ratings.oddity
+-- audio_a_key  = R2 object key or filename for response option 1
+-- audio_b_key  = R2 object key or filename for response option 2
+-- audio_a_id   = optional hidden option 1 identifier stored in pref_ratings.oddity
+-- audio_b_id   = optional hidden option 2 identifier stored in pref_ratings.oddity
 -- reference_text = speaker A/reference text shown above the audio players
 -- response_text  = response text shown above the audio players
 
 -- Example seed row:
 -- insert into public.rlhf_humanness_comparisons
---   (datapoint_id, audio_a_key, audio_b_key, audio_a_id, audio_b_id, batch)
+--   (datapoint_id, reference_audio_key, audio_a_key, audio_b_key, reference_audio_id, audio_a_id, audio_b_id, batch)
 -- values
---   ('jul9_000001', 'file_a.wav', 'file_b.wav', 'file_a.wav', 'file_b.wav', 'render_jul9_diverse_mix_2');
+--   ('jul19_000001', '000001/A.wav', '000001/B_1.wav', '000001/B_2.wav', 'jul19_000001:reference', 'jul19_000001:B_1', 'jul19_000001:B_2', 'render/render_jul19_1k_renders');

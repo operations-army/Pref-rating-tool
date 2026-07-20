@@ -6,6 +6,8 @@ type VoiceRecording = Record<string, unknown>;
 
 type Comparison = {
   id: string;
+  referenceAudioId: string;
+  referenceAudioUrl: string;
   aId: string;
   bId: string;
   aUrl: string;
@@ -24,22 +26,24 @@ type TimeSession = {
 };
 
 const scale = [
-  "A much more human",
-  "A more human",
-  "A slightly more human",
+  "Option 1 much more human",
+  "Option 1 more human",
+  "Option 1 slightly more human",
   "Both equally human",
-  "B slightly more human",
-  "B more human",
-  "B much more human",
+  "Option 2 slightly more human",
+  "Option 2 more human",
+  "Option 2 much more human",
 ];
 
 const sampleComparisons: Comparison[] = [
   {
     id: "sample-001",
+    referenceAudioId: "sample-reference-001",
+    referenceAudioUrl: "https://actions.google.com/sounds/v1/alarms/beep_short.ogg",
     aId: "sample-a-001",
     bId: "sample-b-001",
-    aUrl: "https://actions.google.com/sounds/v1/alarms/beep_short.ogg",
-    bUrl: "https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg",
+    aUrl: "https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg",
+    bUrl: "https://actions.google.com/sounds/v1/cartoon/pop.ogg",
     referenceText: "Right, the callback number should be (406) 218-9034.",
     responseText:
       "Got it, I have (406) 218-9034 as the callback number, and I'll keep the same delivery window noted.",
@@ -47,6 +51,8 @@ const sampleComparisons: Comparison[] = [
   },
   {
     id: "sample-002",
+    referenceAudioId: "sample-reference-002",
+    referenceAudioUrl: "https://actions.google.com/sounds/v1/alarms/beep_short.ogg",
     aId: "sample-a-002",
     bId: "sample-b-002",
     aUrl: "https://actions.google.com/sounds/v1/cartoon/wood_plank_flicks.ogg",
@@ -218,6 +224,27 @@ function normalizeComparisons(rows: VoiceRecording[]) {
           "option2_filename",
         ],
       );
+      const referenceAudioUrl = buildAudioUrl(
+        row,
+        [
+          "reference_audio_url",
+          "reference_url",
+          "audio_reference_url",
+          "prompt_audio_url",
+          "context_audio_url",
+        ],
+        [
+          "reference_audio_key",
+          "reference_audio_path",
+          "audio_reference_key",
+          "audio_reference_path",
+          "prompt_audio_key",
+          "context_audio_key",
+          "reference_audio_filename",
+          "reference_filename",
+          "audio_reference_filename",
+        ],
+      );
 
       if (!aUrl || !bUrl) return null;
 
@@ -230,6 +257,13 @@ function normalizeComparisons(rows: VoiceRecording[]) {
       const bId =
         getText(row, ["audio_b_id", "b_audio_id", "option_2_id", "clip_b_id"]) ||
         `${id}:b`;
+      const referenceAudioId =
+        getText(row, [
+          "reference_audio_id",
+          "audio_reference_id",
+          "prompt_audio_id",
+          "context_audio_id",
+        ]) || `${id}:reference`;
       const referenceText = getMetadataText(row, [
         "reference_text",
         "context_ref",
@@ -243,7 +277,18 @@ function normalizeComparisons(rows: VoiceRecording[]) {
         "transcript_text",
       ]);
 
-      return { id, aId, bId, aUrl, bUrl, referenceText, responseText, tags: getTags(row) };
+      return {
+        id,
+        referenceAudioId,
+        referenceAudioUrl,
+        aId,
+        bId,
+        aUrl,
+        bUrl,
+        referenceText,
+        responseText,
+        tags: getTags(row),
+      };
     })
     .filter(Boolean) as Comparison[];
 
@@ -264,6 +309,8 @@ function normalizeComparisons(rows: VoiceRecording[]) {
     const b = records[i + 1];
     comparisons.push({
       id: `${a.id}__${b.id}`,
+      referenceAudioId: "",
+      referenceAudioUrl: "",
       aId: a.id,
       bId: b.id,
       aUrl: a.url,
@@ -334,6 +381,7 @@ function createPrefRatingPayload({
     pronunciation_b: 0,
     oddity: JSON.stringify({
       flow: "human_likeness_1_7_v1",
+      reference_audio_id: current.referenceAudioId,
       audio_a_id: current.aId,
       audio_b_id: current.bId,
       both_bad: bothBad,
@@ -359,6 +407,7 @@ export default function Home() {
   const [personalRatingCount, setPersonalRatingCount] = useState(0);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [rating, setRating] = useState<number | null>(null);
+  const [heardReference, setHeardReference] = useState(false);
   const [heardA, setHeardA] = useState(false);
   const [heardB, setHeardB] = useState(false);
   const [bothBad, setBothBad] = useState(false);
@@ -386,6 +435,7 @@ export default function Home() {
 
   const resetComparison = useCallback(() => {
     setRating(null);
+    setHeardReference(false);
     setHeardA(false);
     setHeardB(false);
     setBothBad(false);
@@ -611,7 +661,16 @@ export default function Home() {
   }
 
   async function submitRating() {
-    if (!current || (!rating && !bothBad) || !heardA || !heardB || isSaving) return;
+    if (
+      !current ||
+      (!rating && !bothBad) ||
+      (current.referenceAudioUrl && !heardReference) ||
+      !heardA ||
+      !heardB ||
+      isSaving
+    ) {
+      return;
+    }
     if (!annotator.trim()) {
       setMessage("Enter an annotator ID before submitting.");
       return;
@@ -669,6 +728,7 @@ export default function Home() {
   const canSubmit = Boolean(
     current &&
       (rating || bothBad) &&
+      (!current.referenceAudioUrl || heardReference) &&
       heardA &&
       heardB &&
       annotator.trim() &&
@@ -689,8 +749,9 @@ export default function Home() {
                 Rate conversations
               </h1>
               <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
-                Listen to both anonymous clips, then score which response sounds more
-                human. The page hides filenames and model labels to reduce bias.
+                Listen to the reference, then both anonymous response options. Score
+                which response sounds more human. The page hides filenames and model
+                labels to reduce bias.
               </p>
             </div>
 
@@ -720,8 +781,8 @@ export default function Home() {
 
           <div className="rounded-md border-l-4 border-blue-500 bg-[#162033] px-4 py-3 text-sm leading-6 text-slate-200">
             <strong className="text-blue-300">Rank human-likeness only:</strong> ignore
-            transcript content and hidden source details. Submit is enabled after both clips
-            have been played.
+            hidden source details. Submit is enabled after the reference and both response
+            clips have been played.
           </div>
         </header>
 
@@ -761,7 +822,11 @@ export default function Home() {
                   <span key={tag}>{tag}</span>
                 ))}
                 <p className="completion-pill">
-                  {heardA && heardB ? "Ready to rate" : "Listen to both clips"}
+                  {(!current.referenceAudioUrl || heardReference) && heardA && heardB
+                    ? "Ready to rate"
+                    : current.referenceAudioUrl
+                      ? "Listen to reference and both options"
+                      : "Listen to both clips"}
                 </p>
               </div>
             </div>
@@ -770,28 +835,42 @@ export default function Home() {
               <section className="transcript-panel" aria-label="Conversation text">
                 {current.referenceText && (
                   <p>
-                    <span>A</span>
+                    <span>Ref</span>
                     {current.referenceText}
                   </p>
                 )}
                 {current.responseText && (
                   <p>
-                    <span>B</span>
+                    <span>Reply</span>
                     {current.responseText}
                   </p>
                 )}
               </section>
             )}
 
+            {current.referenceAudioUrl && (
+              <div className="reference-audio">
+                <AudioCard
+                  label="Reference"
+                  description="Reference clip"
+                  src={current.referenceAudioUrl}
+                  heard={heardReference}
+                  onPlayed={() => setHeardReference(true)}
+                />
+              </div>
+            )}
+
             <div className="audio-grid">
               <AudioCard
-                label="A"
+                label="Option 1"
+                description="Response option 1"
                 src={current.aUrl}
                 heard={heardA}
                 onPlayed={() => setHeardA(true)}
               />
               <AudioCard
-                label="B"
+                label="Option 2"
+                description="Response option 2"
                 src={current.bUrl}
                 heard={heardB}
                 onPlayed={() => setHeardB(true)}
@@ -913,11 +992,13 @@ function TimeClock({
 
 function AudioCard({
   label,
+  description,
   src,
   heard,
   onPlayed,
 }: {
-  label: "A" | "B";
+  label: string;
+  description: string;
   src: string;
   heard: boolean;
   onPlayed: () => void;
@@ -930,7 +1011,7 @@ function AudioCard({
         <span className="clip-label">{label}</span>
         <span className={heard ? "heard heard--yes" : "heard"}>{heard ? "played" : "not played"}</span>
       </div>
-      <p>Response clip {label}</p>
+      <p>{description}</p>
       <audio
         controls
         preload="none"
