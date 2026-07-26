@@ -328,8 +328,15 @@ function SpanTagForm({
 }) {
   const [kind, setKind] = useState<"good" | "bad">("bad");
   const [label, setLabel] = useState(BAD_SPAN_TAGS[0]);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(BAD_SPAN_TAGS[0]);
+  const [noteTouched, setNoteTouched] = useState(false);
   const tags = kind === "good" ? GOOD_SPAN_TAGS : BAD_SPAN_TAGS;
+
+  function selectTag(nextKind: "good" | "bad", nextLabel: string) {
+    setKind(nextKind);
+    setLabel(nextLabel);
+    if (!noteTouched) setNote(nextLabel);
+  }
 
   return (
     <div className="span-popup__form">
@@ -337,25 +344,19 @@ function SpanTagForm({
         <button
           type="button"
           className={kind === "good" ? "tag-toggle tag-toggle--good active" : "tag-toggle tag-toggle--good"}
-          onClick={() => {
-            setKind("good");
-            setLabel(GOOD_SPAN_TAGS[0]);
-          }}
+          onClick={() => selectTag("good", GOOD_SPAN_TAGS[0])}
         >
           Good
         </button>
         <button
           type="button"
           className={kind === "bad" ? "tag-toggle tag-toggle--bad active" : "tag-toggle tag-toggle--bad"}
-          onClick={() => {
-            setKind("bad");
-            setLabel(BAD_SPAN_TAGS[0]);
-          }}
+          onClick={() => selectTag("bad", BAD_SPAN_TAGS[0])}
         >
           Bad
         </button>
       </div>
-      <select value={label} onChange={(event) => setLabel(event.target.value)}>
+      <select value={label} onChange={(event) => selectTag(kind, event.target.value)}>
         {tags.map((tag) => (
           <option key={tag} value={tag}>
             {tag}
@@ -365,7 +366,10 @@ function SpanTagForm({
       <input
         placeholder="Short note (required)"
         value={note}
-        onChange={(event) => setNote(event.target.value)}
+        onChange={(event) => {
+          setNote(event.target.value);
+          setNoteTouched(true);
+        }}
       />
       <div className="span-popup__actions">
         <button type="button" onClick={onCancel}>
