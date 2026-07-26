@@ -944,7 +944,7 @@ export default function Home() {
             <div className="audio-grid">
               <WaveformAnnotator
                 label="Option 1"
-                description="Response option 1"
+                description={current.responseText || "Response option 1"}
                 src={current.aUrl}
                 heard={heardA}
                 onPlayed={() => setHeardA(true)}
@@ -953,7 +953,7 @@ export default function Home() {
               />
               <WaveformAnnotator
                 label="Option 2"
-                description="Response option 2"
+                description={current.responseText || "Response option 2"}
                 src={current.bUrl}
                 heard={heardB}
                 onPlayed={() => setHeardB(true)}
