@@ -8,13 +8,33 @@ rating to Supabase.
 
 - Shows one anonymous comparison at a time.
 - Requires both clips to be played before submit is enabled.
+- Each response option shows a waveform. Drag across it to mark a good or bad
+  span, pick a tag (mispronunciation, stutter, background noise, good
+  inflection, etc.), and add a short note — matching the Phonic rater flow.
 - Saves into the existing `pref_ratings` shape: `datapoint_id`, `rater`,
   `naturalness`, `pronunciation_a`, `pronunciation_b`, `oddity`, and
-  `submitted_at`.
+  `submitted_at`. Span annotations for each option ride along inside the
+  `oddity` JSON as `spans_a` / `spans_b` — no schema migration needed.
 - Skips comparisons already rated by the same annotator.
 - Supports keyboard shortcuts `1` through `7`; `Enter` submits when ready.
+- Autosaves your in-progress rating and span annotations to the browser per
+  comparison, so a reload never loses work.
+- Lets you export everything you've submitted this session as a JSON file
+  (top-right of the status row) — a local backup alongside the Supabase
+  writes.
 - Uses sample audio automatically when Supabase env vars are not configured.
 - Signs private Cloudflare R2 audio URLs through `/api/audio-url`.
+
+### Span Tags
+
+**Good:** exceptionally good inflection + appropriate tone, good timing pause.
+
+**Bad:** slur, mispronunciation, stutter, unintelligible word, background
+noise, inconsistent pronunciation, pause too long, too fast/slow, too loud,
+too soft, robotic section.
+
+These live in `app/components/WaveformAnnotator.tsx` as `GOOD_SPAN_TAGS` and
+`BAD_SPAN_TAGS` — edit that list if the tag set needs to change.
 
 ## Environment
 
