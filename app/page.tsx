@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { WaveformAnnotator, type SpanTag } from "./components/WaveformAnnotator";
 
 type VoiceRecording = Record<string, unknown>;
 
@@ -348,6 +349,34 @@ async function supabaseFetch(path: string, init: RequestInit = {}) {
   return response.json();
 }
 
+type Draft = {
+  rating: number | null;
+  bothBad: boolean;
+  badReason: string;
+  spansA: SpanTag[];
+  spansB: SpanTag[];
+};
+
+function loadDraft(id: string): Draft | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(`opsarmy_humanness_draft_${id}`);
+    if (!raw) return null;
+    return JSON.parse(raw) as Draft;
+  } catch {
+    return null;
+  }
+}
+
+function clearDraft(id: string) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(`opsarmy_humanness_draft_${id}`);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function getInitialAnnotator() {
   if (typeof window === "undefined") return "";
   const params = new URLSearchParams(window.location.search);
@@ -366,12 +395,16 @@ function createPrefRatingPayload({
   rating,
   bothBad,
   badReason,
+  spansA,
+  spansB,
 }: {
   current: Comparison;
   annotator: string;
   rating: number | null;
   bothBad: boolean;
   badReason: string;
+  spansA: SpanTag[];
+  spansB: SpanTag[];
 }) {
   return {
     datapoint_id: current.id,
@@ -386,6 +419,8 @@ function createPrefRatingPayload({
       audio_b_id: current.bId,
       both_bad: bothBad,
       note: badReason.trim(),
+      spans_a: spansA,
+      spans_b: spansB,
     }),
     submitted_at: new Date().toISOString(),
   };
@@ -412,6 +447,9 @@ export default function Home() {
   const [heardB, setHeardB] = useState(false);
   const [bothBad, setBothBad] = useState(false);
   const [badReason, setBadReason] = useState("");
+  const [spansA, setSpansA] = useState<SpanTag[]>([]);
+  const [spansB, setSpansB] = useState<SpanTag[]>([]);
+  const [sessionLog, setSessionLog] = useState<Record<string, unknown>[]>([]);
   const [state, setState] = useState<LoadState>("loading");
   const [message, setMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
@@ -433,13 +471,28 @@ export default function Home() {
     ? Math.max(0, Math.floor((now - new Date(timeSession.clock_in_at).getTime()) / 1000))
     : 0;
 
-  const resetComparison = useCallback(() => {
-    setRating(null);
+  // Autosave in-progress rating + span annotations to the browser so a reload
+  // never loses work, mirroring the Phonic tool's local autosave.
+  useEffect(() => {
+    if (!current || typeof window === "undefined") return;
+    const draft: Draft = { rating, bothBad, badReason, spansA, spansB };
+    try {
+      window.localStorage.setItem(`opsarmy_humanness_draft_${current.id}`, JSON.stringify(draft));
+    } catch {
+      // ignore storage errors (e.g. private browsing quota)
+    }
+  }, [current, rating, bothBad, badReason, spansA, spansB]);
+
+  const resetComparison = useCallback((comparisonId?: string) => {
+    const draft = comparisonId ? loadDraft(comparisonId) : null;
+    setRating(draft?.rating ?? null);
     setHeardReference(false);
     setHeardA(false);
     setHeardB(false);
-    setBothBad(false);
-    setBadReason("");
+    setBothBad(draft?.bothBad ?? false);
+    setBadReason(draft?.badReason ?? "");
+    setSpansA(draft?.spansA ?? []);
+    setSpansB(draft?.spansB ?? []);
     startedAt.current = Date.now();
   }, []);
 
@@ -449,7 +502,7 @@ export default function Home() {
       if (next >= 0) {
         setCurrentIndex(next);
         setState("ready");
-        resetComparison();
+        resetComparison(items[next].id);
         return;
       }
 
@@ -469,7 +522,7 @@ export default function Home() {
         setPersonalRatingCount(0);
         setCurrentIndex(0);
         setState("ready");
-        resetComparison();
+        resetComparison(sampleComparisons[0]?.id);
         return;
       }
 
@@ -689,6 +742,8 @@ export default function Home() {
       rating,
       bothBad,
       badReason,
+      spansA,
+      spansB,
     });
 
     try {
@@ -699,6 +754,8 @@ export default function Home() {
         });
       }
 
+      setSessionLog((log) => [...log, payload]);
+      clearDraft(current.id);
       const nextRated = new Set(ratedIds).add(current.id);
       setRatedIds(nextRated);
       setPersonalRatingCount((count) => count + 1);
@@ -710,6 +767,7 @@ export default function Home() {
     } catch (error) {
       const text = error instanceof Error ? error.message : "Unable to save this rating.";
       if (text.includes("duplicate") || text.includes("23505")) {
+        clearDraft(current.id);
         const nextRated = new Set(ratedIds).add(current.id);
         setRatedIds(nextRated);
         if (configured) {
@@ -723,6 +781,21 @@ export default function Home() {
     } finally {
       setIsSaving(false);
     }
+  }
+
+  function exportSessionLog() {
+    if (typeof window === "undefined" || !sessionLog.length) return;
+    const blob = new Blob([JSON.stringify(sessionLog, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `humanness-ratings-${annotator.trim() || "session"}-${new Date()
+      .toISOString()
+      .slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
 
   const canSubmit = Boolean(
@@ -796,6 +869,14 @@ export default function Home() {
               : `${comparisons.length} available comparisons`}
           </span>
           <span>{ratedCount} rated by you</span>
+          <button
+            type="button"
+            className="export-log-button"
+            disabled={!sessionLog.length}
+            onClick={exportSessionLog}
+          >
+            Export session JSON ({sessionLog.length})
+          </button>
         </section>
 
         {state === "loading" && <Panel title="Loading queue" text="Finding the next unrated comparison." />}
@@ -861,19 +942,23 @@ export default function Home() {
             )}
 
             <div className="audio-grid">
-              <AudioCard
+              <WaveformAnnotator
                 label="Option 1"
                 description="Response option 1"
                 src={current.aUrl}
                 heard={heardA}
                 onPlayed={() => setHeardA(true)}
+                spans={spansA}
+                onSpansChange={setSpansA}
               />
-              <AudioCard
+              <WaveformAnnotator
                 label="Option 2"
                 description="Response option 2"
                 src={current.bUrl}
                 heard={heardB}
                 onPlayed={() => setHeardB(true)}
+                spans={spansB}
+                onSpansChange={setSpansB}
               />
             </div>
 
@@ -930,7 +1015,7 @@ export default function Home() {
               <button
                 className="secondary-button"
                 type="button"
-                onClick={resetComparison}
+                onClick={() => resetComparison()}
               >
                 Reset listens
               </button>
